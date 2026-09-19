@@ -128,3 +128,62 @@
 - name: Verify full sshd configuration is valid
   ansible.builtin.command: sshd -t
   changed_when: false
+
+# --- Swap file ---------------------------------------------------------------
+# Opt-in per host (common_swap_size_mb). Not for paging — it is the margin that
+# decides whether a memory spike waits on disk or wakes the OOM killer, which
+# picks its victim itself and will happily take a neighbouring app.
+- name: Read the active swap devices
+  ansible.builtin.command: swapon --noheadings --show=NAME
+  register: common_swap_active
+  changed_when: false
+  check_mode: false
+  when: common_swap_size_mb | int > 0
+
+- name: Create the swap file
+  ansible.builtin.command:
+    cmd: "fallocate -l {{ common_swap_size_mb }}M {{ common_swap_file }}"
+    creates: "{{ common_swap_file }}"
+  register: common_swap_file_created
+  when: common_swap_size_mb | int > 0
+
+- name: Keep the swap file readable by root only
+  ansible.builtin.file:
+    path: "{{ common_swap_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+  when: common_swap_size_mb | int > 0
+
+# Only on a file we just created: mkswap over a live swap area corrupts it.
+- name: Format the swap file
+  ansible.builtin.command: "mkswap {{ common_swap_file }}"
+  changed_when: true
+  when:
+    - common_swap_size_mb | int > 0
+    - common_swap_file_created is changed
+
+- name: Enable the swap file
+  ansible.builtin.command: "swapon {{ common_swap_file }}"
+  changed_when: true
+  when:
+    - common_swap_size_mb | int > 0
+    - common_swap_file not in (common_swap_active.stdout | default(''))
+
+# nofail: a missing swap file must never hold up boot.
+- name: Keep the swap file in fstab
+  ansible.posix.mount:
+    path: none
+    src: "{{ common_swap_file }}"
+    fstype: swap
+    opts: sw,nofail
+    state: present
+  when: common_swap_size_mb | int > 0
+
+- name: Set vm.swappiness
+  ansible.posix.sysctl:
+    name: vm.swappiness
+    value: "{{ common_swap_swappiness }}"
+    sysctl_file: /etc/sysctl.d/99-swappiness.conf
+    reload: true
+  when: common_swap_size_mb | int > 0
