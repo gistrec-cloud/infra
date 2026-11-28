@@ -127,7 +127,10 @@ on TLS (`mysql_tls_enabled` + the cert paths — a `tls_managed` standby already
 issues the `*.mysql` SAN on its zone lineage, it just doesn't serve it). Flip the
 ttl-60 records in `terraform/dns/terraform.tfvars`: `primary.mysql` → the new
 primary's wg IP, `public.mysql` → its public IP, `replica-01.mysql` → the demoted
-host's wg IP. **Cloud Functions caveat:** the YC functions (budget-explorer,
+host's wg IP. Apps read these names from `/etc/hosts`, pinned by the
+`wireguard` role, so right after `terraform apply` re-pin them on the whole mesh
+with `ansible-playbook site.yml --tags wireguard`. Until then the fleet keeps
+dialing the old primary. **Cloud Functions caveat:** the YC functions (budget-explorer,
 realmctl) can't reach the mesh, so that public record is their only path — over
 the internet, guarded by auth + TLS. The old primary rejoins as a replica:
 cleanly via GTID if its data survived, otherwise seed it first (above). Make the

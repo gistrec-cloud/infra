@@ -26,6 +26,8 @@ primary); the data is a small derived stats set (`stats_daily` ≈ 24k rows).
 
 - `primary.clickhouse.<zone>` → the primary's WireGuard IP (fleet apps dial it over
   the tunnel; e.g. VkAdsTool on russia-03 → `9440`, `CLICKHOUSE_SECURE=true`).
+  Mesh hosts pin it in `/etc/hosts` (`wireguard` role). Once the record changes,
+  apps follow only after a `--tags wireguard` run.
 - `public.clickhouse.<zone>` → the host's public IP, for any off-mesh consumer.
   Both are covered by the `*.clickhouse.<zone>` SAN on the zone's LE lineage.
 

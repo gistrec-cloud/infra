@@ -24,6 +24,11 @@ wireguard_private_key: "{{ lookup('vars', 'vault_wg_privkey_' ~ (inventory_hostn
 # russia-01 (2026-08-19). Kept: cheap, and it also holds stateful-firewall state.
 wireguard_keepalive: 25
 
+# Имена сервисов меша (A-записи terraform/dns на wg-адреса), которые роль
+# закрепляет в /etc/hosts. Адрес на каждом прогоне берётся у NS зоны, зона =
+# два последних label'а имени. Реальный список живёт в inventory (all.vars), см. README.
+wireguard_pinned_names: []
+
 # Хост с несколькими адресами на интерфейсе уходит к пирам с того, который
 # выберет ядро, — а правила у пиров привязаны к его ansible_host. Если адреса
 # расходятся, рукопожатие молча дропается на той стороне.

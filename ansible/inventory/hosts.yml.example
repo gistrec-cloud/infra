@@ -31,6 +31,11 @@ all:
     #   example.net: ["*.example.net"]
     # tls_porkbun_api_key: "..."
     # tls_porkbun_secret_api_key: "..."
+    # Mesh service names (A records on wg IPs in terraform/dns): the wireguard
+    # role pins them in /etc/hosts on every mesh member, with the address its
+    # zone's nameserver returns.
+    # wireguard_pinned_names:
+    #   - primary.mysql.example.com
   # Groups are derived, not listed: `web` from the apps registry (site.yml;
   # a temporary static web: block still merges — warm-standby only), the
   # wireguard mesh from wireguard_ip in host_vars (members also need
