@@ -40,7 +40,7 @@ collect() {
   ls ansible/group_vars/*.vault.yml
   ls ansible/group_vars/db.yml
   ls ansible/.vault_pass
-  ls .envrc
+  ls terraform/*/.envrc
   ls ansible/host_vars/*.yml 2>/dev/null || true
   ls ansible/files/vhosts/*.conf 2>/dev/null || true
   find ansible/files/bin -type f ! -name "*.example" 2>/dev/null || true

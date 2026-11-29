@@ -13,7 +13,8 @@ their records live in `porkbun_records` (see `porkbun.tf`).
 
 ```bash
 cp terraform.tfvars.example terraform.tfvars   # gitignored — put real values here
-export TF_VAR_cloudflare_api_token=...          # or set it inside the tfvars file
+# tokens: this directory's gitignored .envrc (direnv) exports TF_VAR_cloudflare_api_token
+# and the Porkbun pair from 1Password
 
 terraform init
 terraform plan

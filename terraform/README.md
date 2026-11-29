@@ -20,6 +20,12 @@ Nothing runs on Yandex compute or managed databases any more: the managed MySQL 
 
 Run Terraform inside a module directory (`cd terraform/aws && terraform init`).
 
+Provider credentials come from a gitignored `.envrc` in each module directory (direnv). It calls
+`op_env` from [`op-env.sh`](op-env.sh), which resolves only that module's tokens from 1Password in
+one `op inject` and exports them as data: entering a module costs one Touch ID prompt, a denied or
+timed-out prompt fails the load with nothing exported, and the repo root loads nothing. Without the
+direnv shell hook (scripts, agents), wrap the command: `direnv exec terraform/dns terraform -chdir=terraform/dns plan`.
+
 ## Remote state (recommended for real use)
 
 State holds secrets (the `russia-03` root password Timeweb hands back, function/Lambda environment

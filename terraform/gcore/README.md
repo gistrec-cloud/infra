@@ -36,14 +36,14 @@ Order matters — filters run as a chain, each narrowing what the next one sees:
 
 ## Setup
 
-Token: 1Password item `gcore-token`, exported by `.envrc` as
+Token: 1Password item `gcore-token`, exported by the module's gitignored `.envrc` as
 `TF_VAR_gcore_permanent_api_token`. The DNS **service must be enabled in the
 Gcore panel first** — a fresh account reports every service as
 `status=new, enabled=False`, and zone creation answers `403 forbidden action`
 while listing zones still returns 200.
 
 ```bash
-terraform -chdir=terraform/gcore plan
+direnv exec terraform/gcore terraform -chdir=terraform/gcore plan
 ```
 
 ## Gotchas
