@@ -34,8 +34,9 @@ lint: ## Lint Ansible + Terraform
 tf-init: ## Initialise Terraform
 	cd $(TF_DIR) && terraform init -input=false
 
+# direnv exec: provider tokens come from the module's own .envrc (the repo root loads none).
 tf-plan: tf-init ## Plan DNS changes
-	cd $(TF_DIR) && terraform plan
+	cd $(TF_DIR) && direnv exec . terraform plan
 
 tf-apply: tf-init ## Apply DNS changes
-	cd $(TF_DIR) && terraform apply
+	cd $(TF_DIR) && direnv exec . terraform apply

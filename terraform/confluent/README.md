@@ -18,12 +18,14 @@ ones this fleet would hit first.
 
 ## Authentication
 
-A Cloud API key (resource management) lives in 1Password; the gitignored root
+A Cloud API key (resource management) lives in 1Password; the module's gitignored
 `.envrc` exports it via direnv:
 
 ```bash
-export CONFLUENT_CLOUD_API_KEY=$(op read "op://Gistrec Cloud/confluent-cloud-api/api_key")
-export CONFLUENT_CLOUD_API_SECRET=$(op read "op://Gistrec Cloud/confluent-cloud-api/secret_api_key")
+source_env ../op-env.sh
+op_env \
+  CONFLUENT_CLOUD_API_KEY="op://Gistrec Cloud/confluent-cloud-api/api_key" \
+  CONFLUENT_CLOUD_API_SECRET="op://Gistrec Cloud/confluent-cloud-api/secret_api_key"
 ```
 
 The provider reads both variables directly — the module takes no variables, so

@@ -12,11 +12,12 @@ radius; provider `hetznercloud/hcloud ~> 1.66`.
 
 ## Authentication
 
-The project API token lives in 1Password; the gitignored root `.envrc` exports
-it via direnv:
+The project API token lives in 1Password; the module's gitignored `.envrc`
+exports it via direnv:
 
 ```bash
-export HCLOUD_TOKEN="$(op read 'op://Gistrec Cloud/hetzner-token/password')"
+source_env ../op-env.sh
+op_env HCLOUD_TOKEN="op://Gistrec Cloud/hetzner-token/password"
 ```
 
 The provider reads `HCLOUD_TOKEN` directly — the module takes no variables, so

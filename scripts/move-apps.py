@@ -231,11 +231,11 @@ def smoke_local():
     if bad: die(f"local smoke failed on {dst}: {', '.join(bad)} — fix and re-run (resumes here)")
 
 def dns():
-    env = {}
-    if "TF_VAR_cloudflare_api_token" not in os.environ:
-        env["TF_VAR_cloudflare_api_token"] = subprocess.run(
-            ["op", "read", "op://Gistrec Cloud/cf-dns-token/password"],
-            capture_output=True, text=True, check=True).stdout.strip()
+    # terraform/dns/.envrc exports the module's 1Password tokens (one Touch ID prompt);
+    # load it once so plan and apply share it. Empty output = the shell already has it.
+    loaded = subprocess.run(["direnv", "export", "json"], cwd="terraform/dns",
+                            capture_output=True, text=True, check=True).stdout
+    env = {k: v for k, v in json.loads(loaded or "{}").items() if v is not None}
     plan = tempfile.mktemp(suffix=".tfplan")
     out = subprocess.run(["terraform", f"-chdir=terraform/dns", "plan", "-no-color", "-out", plan],
                          env={**os.environ, **env}, capture_output=True, text=True, check=True).stdout
