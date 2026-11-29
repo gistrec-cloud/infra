@@ -32,6 +32,43 @@
     enabled: true
     state: started
 
+# Ответ NS зоны, а не кэширующего резолвера: прогон сразу после флипа записи
+# должен закрепить уже новый адрес. pipe валит прогон, если dig упал.
+- name: Resolve the pinned mesh names at their zone's nameserver
+  ansible.builtin.set_fact:
+    wireguard_pins: >-
+      {{ wireguard_pins | default({}) | combine({item: lookup('ansible.builtin.pipe',
+           'ns=$(dig +short NS ' ~ (item.split('.')[-2:] | join('.') | quote) ~ ' | head -n1)'
+           ~ ' && dig +short A ' ~ (item | quote) ~ ' @"$ns"')}) }}
+  loop: "{{ wireguard_pinned_names }}"
+
+# Пустой ответ, несколько адресов или адрес вне меша — ошибка в записи или в
+# списке; закреплять такое хуже, чем оставить имя резолверу.
+- name: Pin only addresses of mesh members
+  ansible.builtin.assert:
+    that: item.value in wireguard_mesh_ips
+    fail_msg: >-
+      {{ item.key }} resolves to "{{ item.value }}", not to a mesh member's
+      wireguard_ip ({{ wireguard_mesh_ips | join(', ') }}). Fix the record in
+      terraform/dns or drop the name from wireguard_pinned_names.
+    quiet: true
+  loop: "{{ wireguard_pins | default({}) | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  vars:
+    wireguard_mesh_ips: >-
+      {{ groups['all'] | map('extract', hostvars) | selectattr('wireguard_ip', 'defined')
+         | map(attribute='wireguard_ip') | list }}
+
+- name: Pin the mesh names in /etc/hosts
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    marker: "# {mark} ANSIBLE MANAGED: wireguard mesh names"
+    block: |-
+      {% for name, address in wireguard_pins | default({}) | dictsort %}
+      {{ address }} {{ name }}
+      {% endfor %}
+
 # Кодифицирует юнит, который до 2026-09-19 жил на germany-02 руками и покрывал
 # один адрес из трёх (остальные два — уничтоженные хосты). Из-за этого
 # рукопожатие до finland-01 уходило с другого адреса и дропалось у него на

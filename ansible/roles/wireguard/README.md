@@ -18,6 +18,30 @@ russia-03's wg IP, while MySQL and ClickHouse publish 3306 / 9440 / 8443 on
 `*.clickhouse.gistrec.cloud`) — exactly as the managed Yandex cluster was until
 it was destroyed 2026-07-21.
 
+## Service names pinned in /etc/hosts
+
+Every A record in `terraform/dns` that points at a wg IP (`primary.mysql`,
+`primary.clickhouse`, `tg-bot-api`, …) is listed in `wireguard_pinned_names`
+(inventory `all.vars`) and pinned in `/etc/hosts` on every mesh member. The
+reason: Timeweb's resolver on russia-03 sometimes returns no answer for
+`primary.mysql` while the tunnel is up (`getaddrinfo` -5, Sentry ASKADS-14/-1B,
+2026-11-17 and -27). Apps then crash on the name lookup, not on the link.
+
+The pins don't create a second copy of the records. Each run asks the zone's
+authoritative nameserver (the zone is the name's last two labels), not a
+caching resolver. It pins that answer and refuses anything that is not a mesh
+member's `wireguard_ip`. The catch: **apps see a changed record only after the
+next run**. After every `terraform apply` that changes one of these names
+(MySQL promote, a service moving hosts), re-pin them on the whole mesh:
+
+```bash
+cd ansible && ansible-playbook site.yml --tags wireguard
+```
+
+On finland-01, cloud-init has `manage_etc_hosts` on (from Hetzner vendor data),
+but it renders `/etc/hosts` only once per instance, so the pins survive
+reboots. A rebuilt instance gets them back on its first run.
+
 ## Topology
 
 Full mesh: each host peers with every OTHER inventory host that defines
