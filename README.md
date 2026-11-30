@@ -107,7 +107,7 @@ infra/
 │   └── yandex-vk-ads-tool/       # own YC folder: Object Storage (landing bucket)
 ├── docs/runbooks/                # operational procedures (move-apps, break-glass, s3-mirror)
 ├── geo.json                      # (gitignored) two-sided names — read by terraform AND ansible
-└── scripts/                      # backups (envs, repo-private files), move-apps, S3 mirror tools, pre-commit checks, local secrets (agents, dev .env)
+└── scripts/                      # backups (envs, repo-private files), move-apps, S3 mirror tools, pre-commit checks
 ```
 
 ## Roles
@@ -240,72 +240,24 @@ keeps no state at all, and the fronts that do proxy over the mesh
 `clear-transcript-bot`) do so because the application runs only on finland-01
 (`usage` the other way round: it runs only on russia-03).
 
-## Local secrets: AI agents and dev `.env`
+## Bug-hunt: VM dispatcher key
 
-Coding agents (omp, Claude Code) get MCP credentials from a separate 1Password
-vault, **Agent Access**, through a read-only service account whose token sits in
-the macOS Keychain (`op-agent-access`). No Touch ID prompt, and the account can
-read nothing outside that vault.
-
-```sh
-scripts/setup-agent-access.sh   # one-off: vault + service account + Keychain item
-scripts/agent-secret 'op://Agent Access/<item>/<field>'   # omp MCP env: "!…/agent-secret '…'"
-scripts/agent-op-run <server command…>                    # Claude MCP: env with op:// refs resolved
-```
-
-Local `.env` files keep secrets only as `op://` references to the `Gistrec Cloud`
-vault, so a leaked checkout or a curious agent gets references, not values. Run
-the app with `op run --env-file .env -- <command>`. None of these scripts prints a value.
-
-```sh
-scripts/env-to-op.py <project-dir> [.env]           # dry run: which keys move
-scripts/env-to-op.py <project-dir> [.env] --apply   # backup doc + item, verify, rewrite
-scripts/env-compare.py <file>...                    # local prod copy vs "dotenv <app>" docs (key names only)
-scripts/env-compare.py --delete-identical <file>... # drop copies that 1Password already has
-scripts/env-pull.py "dotenv <app>" <file> [--keep=MYSQL_HOST]  # refresh a local prod copy, keep local overrides
-```
-
-## Bug-hunt: advisory status and VM dispatcher
-
-A daily launchd job (`~/Library/LaunchAgents/cloud.gistrec.bughunt-status.plist`,
-09:30, log `~/Library/Logs/bughunt-status.log`) runs `scripts/hunt-status-daily`:
-
-1. `~/Projects/bug-hunt/.hunt/bin/hunt-status` makes read-only `gh api` calls for
-   every GHSA I filed, stores state and events in `.hunt/hunt.db`, rewrites
-   `.hunt/ACTIONS.md` ("needs you" / "for the agent") and queues one Telegram
-   message in `.hunt/status/outbox/`. It runs with no secret in its environment.
-2. `scripts/hunt-tg-notify` sends the queue through @GistrecCloudBot to the
-   bug-hunt topic of the Gistrec Cloud chat (`-1004479872750:375`). Only this
-   step gets the bot token: `agent-op-run` resolves
-   `op://Agent Access/telegram-GistrecCloudBot/credential`. It only reads text files from
-   the bug-hunt workspace, never runs code from there. Sending is one-way
-   (`sendMessage`), so it does not clash with the bot app's own `getUpdates`.
-
-Before the sweep the job runs `.hunt/bin/hunt-file-queue`: reports the user has
-already approved (`.hunt/queue/<slug>.json` with a `not_before` date) are filed
-through `gh api`, and the result goes to the same Telegram topic. It exists for
-GitHub's daily limit on private vulnerability reports: a report refused with
-that 403 stays queued for the next day.
-
-```sh
-launchctl load ~/Library/LaunchAgents/cloud.gistrec.bughunt-status.plist   # enable
-launchctl start cloud.gistrec.bughunt-status                                # run now
-```
+The bug-hunt tooling lives in the bug-hunt workspace (`~/Projects/bug-hunt/.hunt/`,
+documented in its `CLAUDE.md`), and its daily status job, which holds a Telegram token,
+in `~/Projects/agent-guard/agent-access/`. What touches the fleet is the dispatcher key.
 
 Untrusted code from audited projects runs only on the VMs, through a
 forced-command SSH key: `~/.ssh/hunt_dispatch_ed25519` is in each VM's
 `authorized_keys` as `restrict,command="…/.local/share/hunt/hunt_dispatch.py"`
 (source and per-host limits: `~/Projects/bug-hunt/.hunt/vm/`). The
 `hunt-<vm>` aliases in `~/.ssh/config` (block installed by
-`.hunt/vm/install-ssh-alias.sh`) use only that key and no agent. They multiplex
+`.hunt/vm/install-ssh-alias.sh`) use only that key and no agent; `hunt-finland-01`
+reaches its host through `ProxyJump russia-03`. They multiplex
 only among themselves (`ControlPath ~/.ssh/cm-hunt-%n`, `ControlPersist 10m`),
 never over the full-access connections; without it parallel agents hit sshd's
 per-source limits. The forced command applies to every session on the master.
-The dispatcher runs labelled (`bughunt=1`) containers with
-no network, uid 1000, no capabilities and resource limits, and never touches
-unlabelled containers, so it cannot reach the host's own services. Ansible sets
-keys with `exclusive: false`, so a playbook run keeps the line; remove it by hand
-(backup `~/.ssh/authorized_keys.bak-hunt` on each VM) to revoke.
+Ansible sets keys with `exclusive: false`, so a playbook run keeps the line; remove
+it by hand (backup `~/.ssh/authorized_keys.bak-hunt` on each VM) to revoke.
 
 ## omp command guard
 
@@ -319,6 +271,32 @@ push or deletion, and no bypass, admins included. It is set on `gistrec-cloud/in
 `gistrec/usage-beacon`, `gistrec/aleksandravoo` and `gistrec/jobs`, so changes land through
 a PR. The ruleset does not stop a merge or a ruleset change made with my `gh` token; only
 the client-side guard asks about those.
+
+## Remote Ollama for omp: context proxy
+
+The GPU box serves Ollama only through localtunnel, and I cannot change its config.
+Its default context window is 8192 tokens, Ollama's OpenAI-compatible `/v1` ignores
+`num_ctx` (it even reloads a model warmed with a larger window), and omp's `models.yml`
+accepts only OpenAI-style APIs. So `scripts/ollama-ctx-proxy.py` (stdlib Python,
+loopback only) sits in between: it translates `/v1/chat/completions` to Ollama's native
+`/api/chat` with `options.num_ctx` pinned, translates the answer back (stream, reasoning,
+tool calls, usage), forwards everything else, adds the `bypass-tunnel-reminder` header,
+and allows at most 4 concurrent upstream requests (localtunnel answers 429 to omp's
+burst of `/api/show` discovery calls).
+
+```sh
+scripts/ollama-ctx-proxy.py --upstream https://<name>.loca.lt --num-ctx 245760   # leave running
+cd /tmp/some-empty-dir && omp --model ollama/gemma4:26b
+```
+
+`~/.omp/agent/models.yml` defines provider `ollama` → `http://127.0.0.1:11435/v1`
+(`openai-completions`) with `gemma4:26b` at `contextWindow: 245760`, which must equal
+`--num-ctx`. 245760 is gemma4:26b's measured ceiling fully in VRAM (16.4 GiB); the
+proxy pins the same window for every model, so other models from omp's `ollama`
+catalog may not fit. When the tunnel name changes, restart the proxy with the new
+`--upstream`. Traffic still crosses the public localtunnel relay in clear text at
+its servers: start such sessions from an empty directory, never from a workspace
+with private material (bug-hunt advisories, secrets).
 
 ## Quickstart
 
