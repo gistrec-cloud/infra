@@ -272,32 +272,6 @@ push or deletion, and no bypass, admins included. It is set on `gistrec-cloud/in
 a PR. The ruleset does not stop a merge or a ruleset change made with my `gh` token; only
 the client-side guard asks about those.
 
-## Remote Ollama for omp: context proxy
-
-The GPU box serves Ollama only through localtunnel, and I cannot change its config.
-Its default context window is 8192 tokens, Ollama's OpenAI-compatible `/v1` ignores
-`num_ctx` (it even reloads a model warmed with a larger window), and omp's `models.yml`
-accepts only OpenAI-style APIs. So `scripts/ollama-ctx-proxy.py` (stdlib Python,
-loopback only) sits in between: it translates `/v1/chat/completions` to Ollama's native
-`/api/chat` with `options.num_ctx` pinned, translates the answer back (stream, reasoning,
-tool calls, usage), forwards everything else, adds the `bypass-tunnel-reminder` header,
-and allows at most 4 concurrent upstream requests (localtunnel answers 429 to omp's
-burst of `/api/show` discovery calls).
-
-```sh
-scripts/ollama-ctx-proxy.py --upstream https://<name>.loca.lt --num-ctx 245760   # leave running
-cd /tmp/some-empty-dir && omp --model ollama/gemma4:26b
-```
-
-`~/.omp/agent/models.yml` defines provider `ollama` → `http://127.0.0.1:11435/v1`
-(`openai-completions`) with `gemma4:26b` at `contextWindow: 245760`, which must equal
-`--num-ctx`. 245760 is gemma4:26b's measured ceiling fully in VRAM (16.4 GiB); the
-proxy pins the same window for every model, so other models from omp's `ollama`
-catalog may not fit. When the tunnel name changes, restart the proxy with the new
-`--upstream`. Traffic still crosses the public localtunnel relay in clear text at
-its servers: start such sessions from an empty directory, never from a workspace
-with private material (bug-hunt advisories, secrets).
-
 ## Quickstart
 
 All commands are run from the repository root.
