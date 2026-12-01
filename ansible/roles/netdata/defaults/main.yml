@@ -55,6 +55,17 @@ netdata_pushover_roles: {}
 #   update_every:    seconds between probes, default go.d's 1s (raise it for paid targets)
 netdata_httpcheck_jobs: []
 
+# go.d web_log jobs (empty list = file untouched) — ответы по отдельному логу nginx; на чарты
+# web_log.* садятся value-алармы в health.d (всплеск 5xx шлюза askads). Непустой список =
+# роль ВЛАДЕЕТ /etc/netdata/go.d/web_log.conf: стоковых автоджоб (общий access.log) там нет —
+# их алармы взводятся от 120 запросов/мин и на germany-02 давали ложные crit. Логи nginx —
+# www-data:adm 0640, поэтому netdata добавляется в группу adm. Не сочетать с web_log в
+# netdata_godisabled_modules (оба пишут один файл; роль это проверяет).
+#   name:   collector job name (health.d матчит _collect_job — имя несущее)
+#   path:   лог nginx
+#   format: csv-формат строки, поле в поле как log_format nginx (без него — автоопределение)
+netdata_weblog_jobs: []
+
 # go.d portcheck jobs — живость TCP-порта без разбора протокола. Нужен там, где
 # httpcheck не годится: за портом не HTTP, или доведённое рукопожатие ушло бы к
 # чужому хосту. Entries: { name, host, ports (список), timeout, update_every }.

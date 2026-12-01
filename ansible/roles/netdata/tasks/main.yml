@@ -251,6 +251,30 @@
   loop: "{{ netdata_godisabled_modules }}"
   notify: Restart netdata
 
+# Ответы по отдельным логам nginx (netdata_weblog_jobs). Логи — www-data:adm 0640 (logrotate
+# create), без группы adm go.d их не прочтёт. go.d перечитывает джобы только на старте.
+- name: Refuse web_log jobs on a host that disables the module
+  ansible.builtin.assert:
+    that: "'web_log' not in netdata_godisabled_modules"
+    fail_msg: netdata_weblog_jobs and netdata_godisabled_modules both write go.d/web_log.conf
+  when: netdata_weblog_jobs | length > 0
+
+- name: Let netdata read nginx logs (adm group)
+  ansible.builtin.user:
+    name: netdata
+    groups: adm
+    append: true
+  notify: Restart netdata
+  when: netdata_weblog_jobs | length > 0
+
+- name: Configure go.d web_log jobs (nginx access logs)
+  ansible.builtin.template:
+    src: web_log.conf.j2
+    dest: /etc/netdata/go.d/web_log.conf
+    mode: "0644"
+  notify: Restart netdata
+  when: netdata_weblog_jobs | length > 0
+
 # Database liveness / replication. no_log + 0640: the files carry the
 # monitoring users' passwords. go.d re-reads job configs only at startup.
 - name: Configure go.d mysql collector
