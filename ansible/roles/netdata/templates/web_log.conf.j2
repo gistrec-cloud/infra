@@ -2,10 +2,15 @@
 # go.d web_log jobs. Defined in netdata_weblog_jobs (host_vars); manual edits here
 # are overwritten on the next ansible run. The stock auto-jobs (shared access.log)
 # are absent on purpose — see the variable in defaults/main.yml.
+# autodetection_retry: the netdata play (hosts: all) restarts netdata before the web
+# play reloads nginx, so a log path added together with its vhost does not exist yet
+# ("no matched files", 02.12.2026). Default retry is 0 — the job would stay dead
+# until the next netdata restart, silently disarming its alarms.
 jobs:
 {% for job in netdata_weblog_jobs %}
   - name: {{ job.name }}
     path: {{ job.path }}
+    autodetection_retry: 60
 {% if job.format is defined %}
     log_type: csv
     csv_config:
