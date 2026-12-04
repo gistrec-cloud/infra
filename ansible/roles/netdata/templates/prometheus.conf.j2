@@ -7,4 +7,8 @@ jobs:
 {% for job in netdata_prometheus_jobs %}
   - name: {{ job.name }}
     url: {{ job.url }}
+{% if job.selector is defined %}
+    selector:
+      allow: {{ job.selector | to_json }}
+{% endif %}
 {% endfor %}
