@@ -17,3 +17,12 @@ jobs:
     days_until_expiration_warning: 14
     days_until_expiration_critical: 7
 {% endfor %}
+{# Сертификаты по сети (netdata_x509check_remote): выпускаются не здесь. #}
+{% for job in netdata_x509check_remote %}
+  - name: {{ job.name }}
+    source: {{ job.source }}
+    update_every: 600
+    autodetection_retry: 60
+    days_until_expiration_warning: 14
+    days_until_expiration_critical: 7
+{% endfor %}

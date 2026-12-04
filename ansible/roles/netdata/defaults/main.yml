@@ -95,7 +95,17 @@ netdata_ping_jobs: []
 # bind to those contexts, so job names are load-bearing.
 #   name: collector job name (referenced by health.d alarm `on:` lines)
 #   url:  /metrics endpoint to scrape
+#   selector: [patterns] — необязательно: брать только эти серии (go.d
+#             selector.allow), чтобы гистограммы приложения не плодили чарты
+#             у парента
 netdata_prometheus_jobs: []
+
+# go.d x509check по сети: сертификаты, которые выпускаются не на этом хосте
+# (нет lineage на диске), — например edge Hindsight в k3s germany-02. Пороги
+# те же, что у lineage'ей; стоковый шаблон x509check алертит по ним.
+#   name:   имя джобы
+#   source: https://<имя>:443 (имя публичное, без Cloudflare-прокси)
+netdata_x509check_remote: []
 
 # go.d-модули, чьи стоковые автоджобы на хосте не нужны (чужие сервисы):
 # /etc/netdata/go.d/<module>.conf с `jobs: []` перекрывает стоковый список.
