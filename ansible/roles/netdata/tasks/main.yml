@@ -241,7 +241,7 @@
     dest: /etc/netdata/go.d/x509check.conf
     mode: "0644"
   notify: Restart netdata
-  when: tls_managed | default(false)
+  when: (tls_managed | default(false)) or (netdata_x509check_remote | length > 0)
 
 - name: Disable unneeded go.d autodetect jobs
   ansible.builtin.copy:
