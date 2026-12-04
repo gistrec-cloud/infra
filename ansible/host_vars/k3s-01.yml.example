@@ -1,0 +1,38 @@
+---
+# Per-host configuration for a single-node k3s host that also runs Hindsight.
+# Copy to <host>.yml (gitignored). Addresses below are documentation ranges.
+
+# ─── k3s (roles/k3s/README.md) ───
+# k3s_managed: true
+# k3s_node_ip: 203.0.113.20
+# k3s_api_allow_interface: "{{ wireguard_interface }}"
+# k3s_tls_san_extra:
+#   - "{{ wireguard_ip }}"
+# NodePort only on the mesh address. Changing it restarts k3s (role handler).
+# k3s_nodeport_addresses: "{{ wireguard_ip }}/32"
+
+# ─── Hindsight (roles/hindsight/README.md, docs/runbooks/hindsight.md) ───
+# hindsight_managed: true
+# Digest from the hindsight-api image workflow summary — never a bare tag.
+# hindsight_api_image: "ghcr.io/<owner>/hindsight-api-onnx:1.3.1-<sha>@sha256:<digest>"
+# LLM defaults: anthropic / claude-haiku-5-5, key vault_hindsight_llm_api_key.
+# hindsight_llm_model: claude-haiku-5-5
+# Per-operation overrides (HINDSIGHT_API_<OP>_LLM_*), secrets via hindsight_llm_secret_env:
+# hindsight_llm_ops:
+#   retain: { max_concurrent: 2 }
+#   consolidation: { model: claude-sonnet-5-5, max_concurrent: 1 }
+# hindsight_llm_secret_env:
+#   CLAUDE_CODE_OAUTH_TOKEN: "{{ vault_hindsight_claude_oauth_token }}"
+# Read by the parent's probes (hostvars['<host>'].hindsight_api_host_port).
+# hindsight_api_host_port: 31888
+# Public edge (nginx + Let's Encrypt) on :80/:443 of this address only.
+# hindsight_edge_ip: "{{ ansible_host }}"
+# hindsight_api_hostname: hindsight.example.com
+# hindsight_ui_hostname: hindsight-ui.example.com
+# First run against LE staging, then false.
+# hindsight_acme_staging: true
+# Separate age recipient; the identity lives only in 1Password.
+# hindsight_backup_age_recipient: "age1..."
+# netdata: backup freshness marker → backup_marker_stale on the parent.
+# netdata_filecheck_files:
+#   - { name: hindsight_backup, path: /var/backups/hindsight/.last-success }

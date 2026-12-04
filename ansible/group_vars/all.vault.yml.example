@@ -68,3 +68,24 @@ vault_admin_ssh_keys:
 
 # API-ключ общего Qdrant на russia-03 (apps.yml: qdrant). Генерировать: openssl rand -hex 32
 # vault_qdrant_api_key: "REPLACE_ME"
+
+# ─── Hindsight (hindsight role, k3s-хост: API, UI и edge с TLS) ───
+# Все ключи: openssl rand -hex 32 (только [A-Za-z0-9_-], не короче 32 —
+# роль проверяет). Копия каждого — в 1Password, item «hindsight <имя>».
+# vault_hindsight_tenant_api_key:             "REPLACE_ME"  # общий ключ API; клиентам не выдаётся, его подставляет edge
+# vault_hindsight_cp_access_key:              "REPLACE_ME"  # вход в Control Plane (после basic-auth)
+# vault_hindsight_llm_api_key:                "REPLACE_ME"  # ключ Anthropic API (или токен claude setup-token для провайдера claude-code)
+# vault_hindsight_db_password:                "REPLACE_ME"  # роль hindsight в Postgres
+# vault_hindsight_pg_superuser_password:      "REPLACE_ME"  # postgres, нужен только initdb и дампу
+# Gcore storage hindsight-backups: terraform -chdir=terraform/gcore output -raw
+# s3_hindsight_backups_access_key / s3_hindsight_backups_secret_key
+# vault_hindsight_backup_s3_key_id: "REPLACE_ME"
+# vault_hindsight_backup_s3_secret: "REPLACE_ME"
+# Клиентские токены (имя → токен): edge меняет их на общий ключ. Отзыв клиента —
+# удалить строку и прогнать --tags hindsight: перезапускается только edge.
+# vault_hindsight_client_tokens:
+#   omp-mac: "REPLACE_ME"
+#   claude-code: "REPLACE_ME"
+# basic-auth перед UI: одна строка `htpasswd -nB <user>` (bcrypt; пароль
+# спрашивается интерактивно, в аргументы не попадает).
+# vault_hindsight_ui_htpasswd: "REPLACE_ME"

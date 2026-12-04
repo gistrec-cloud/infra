@@ -1,0 +1,256 @@
+---
+# Хост с k3s (germany-02). Манифесты раскладываются в каталог auto-deploy k3s:
+# кластер применяет их сам при изменении файла и на каждом старте k3s (то есть
+# и после ежедневной перезагрузки), так что kubectl apply и kubeconfig в роли
+# не нужны. Порядок важен: неймспейс → секреты → поды (см. README).
+- name: Require k3s and the addresses
+  ansible.builtin.assert:
+    that:
+      - k3s_managed | default(false)
+      - hindsight_host_ip | length > 0
+      - hindsight_edge_ip is match('^\d{1,3}(\.\d{1,3}){3}$')
+      - hindsight_edge_ip != hindsight_host_ip
+      - hindsight_api_hostname | length > 0
+      - hindsight_ui_hostname | length > 0
+      - hindsight_acme_email is match('^[^@\s]+@[^@\s]+$')
+    fail_msg: >-
+      hindsight_managed needs k3s_managed, адрес в меше (hindsight_host_ip, по
+      умолчанию wireguard_ip) для метрик, публичный IPv4 для edge
+      (hindsight_edge_ip, по умолчанию ansible_host), имена API и UI и email
+      ACME (hindsight_acme_email, по умолчанию tls_acme_email из inventory).
+    quiet: true
+
+- name: Require images pinned by digest
+  ansible.builtin.assert:
+    that: item is match('^[^@\s]+@sha256:[0-9a-f]{64}$')
+    fail_msg: "Image must be pinned by digest: {{ item | default('<empty>', true) }}"
+    quiet: true
+  loop:
+    - "{{ hindsight_api_image }}"
+    - "{{ hindsight_cp_image }}"
+    - "{{ hindsight_postgres_image }}"
+    - "{{ hindsight_edge_image }}"
+    - "{{ hindsight_lego_image }}"
+
+- name: Require secrets and the LLM model
+  ansible.builtin.assert:
+    that:
+      - hindsight_tenant_api_key is match('^[A-Za-z0-9_-]{32,}$')
+      - hindsight_cp_access_key | length >= 32
+      - hindsight_llm_api_key | length > 0 or hindsight_llm_secret_env | length > 0
+      - hindsight_db_password | length >= 32
+      - hindsight_postgres_superuser_password | length >= 32
+      - hindsight_llm_model | length > 0
+      # Токены и ключ попадают в конфиг nginx: кавычка или точка с запятой его бы сломали.
+      - hindsight_client_tokens | length > 0
+      - hindsight_client_tokens.keys() | reject('match', '^[a-z0-9][a-z0-9-]*$') | list | length == 0
+      - hindsight_client_tokens.values() | reject('match', '^[A-Za-z0-9_-]{32,}$') | list | length == 0
+      - hindsight_client_tokens.values() | unique | list | length == hindsight_client_tokens | length
+      - hindsight_ui_htpasswd is match('^[A-Za-z0-9._-]+:\$2[aby]\$\d\d\$[./A-Za-z0-9]{53}$')
+    fail_msg: >-
+      Пустой или кривой секрет или модель — см. vault_hindsight_* в
+      all.vault.yml.example и hindsight_llm_* в host_vars. Ключи и токены —
+      openssl rand -hex 32, имена клиентов [a-z0-9-], токены разные; htpasswd —
+      одна bcrypt-строка (htpasswd -nB <user>). Без vault_hindsight_llm_api_key
+      нужен хотя бы hindsight_llm_secret_env.
+    quiet: true
+  no_log: true
+
+# Опечатка в имени операции или поля иначе молча дала бы переменную, которую
+# Hindsight не читает, и операция ушла бы на общую модель.
+- name: Require well-formed LLM overrides
+  ansible.builtin.assert:
+    that:
+      - hindsight_llm_ops.keys() | difference(['retain', 'reflect', 'consolidation', 'mental_model_refresh']) | length == 0
+      - >-
+        hindsight_llm_ops.values() | map('list') | flatten
+        | difference(['provider', 'model', 'base_url', 'reasoning_effort', 'max_concurrent', 'max_retries', 'timeout'])
+        | length == 0
+      - hindsight_llm_secret_env.keys() | reject('match', '^[A-Z_][A-Z0-9_]*$') | list | length == 0
+    fail_msg: >-
+      hindsight_llm_ops: операции retain / reflect / consolidation /
+      mental_model_refresh, поля provider, model, base_url, reasoning_effort,
+      max_concurrent, max_retries, timeout. hindsight_llm_secret_env: имена
+      переменных окружения [A-Z0-9_].
+    quiet: true
+
+- name: Check the k3s auto-deploy directory
+  ansible.builtin.stat:
+    path: "{{ hindsight_k3s_manifests_dir }}"
+  register: hindsight_manifests_dir_stat
+  check_mode: false
+
+- name: Require the k3s auto-deploy directory
+  ansible.builtin.assert:
+    that: hindsight_manifests_dir_stat.stat.isdir | default(false)
+    fail_msg: "{{ hindsight_k3s_manifests_dir }} is missing — k3s not installed yet?"
+    quiet: true
+
+# Пустое поле операции не выставляется: операция наследует общее значение.
+- name: Assemble the per-operation LLM environment
+  ansible.builtin.set_fact:
+    hindsight_llm_ops_env: >-
+      {%- set ns = namespace(env={}) -%}
+      {%- for op, fields in hindsight_llm_ops.items() -%}
+      {%- for field, value in fields.items() if value | string | length > 0 -%}
+      {%- set ns.env = ns.env | combine({'HINDSIGHT_API_' ~ op | upper ~ '_LLM_' ~ field | upper: value | string}) -%}
+      {%- endfor -%}
+      {%- endfor -%}
+      {{ ns.env }}
+
+- name: Assemble the API environment
+  ansible.builtin.set_fact:
+    hindsight_api_env: >-
+      {{ {
+        'HINDSIGHT_API_HOST': '0.0.0.0',
+        'HINDSIGHT_API_PORT': '8888',
+        'HINDSIGHT_API_TENANT_EXTENSION': 'hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension',
+        'HINDSIGHT_API_LLM_PROVIDER': hindsight_llm_provider,
+        'HINDSIGHT_API_LLM_MODEL': hindsight_llm_model,
+        'HINDSIGHT_API_LLM_MAX_CONCURRENT': hindsight_llm_max_concurrent,
+        'HINDSIGHT_API_EMBEDDINGS_PROVIDER': 'onnx',
+        'HINDSIGHT_API_EMBEDDINGS_ONNX_MODEL_PATH': hindsight_embeddings_onnx.model_path,
+        'HINDSIGHT_API_EMBEDDINGS_ONNX_TOKENIZER_NAME_OR_PATH': hindsight_embeddings_onnx.tokenizer_path,
+        'HINDSIGHT_API_EMBEDDINGS_ONNX_DIMENSIONS': hindsight_embeddings_onnx.dimensions,
+        'HINDSIGHT_API_EMBEDDINGS_ONNX_POOLING': hindsight_embeddings_onnx.pooling,
+        'HINDSIGHT_API_EMBEDDINGS_ONNX_QUERY_PREFIX': hindsight_embeddings_onnx.query_prefix,
+        'HINDSIGHT_API_EMBEDDINGS_ONNX_PASSAGE_PREFIX': hindsight_embeddings_onnx.passage_prefix,
+        'HINDSIGHT_API_RERANKER_PROVIDER': 'onnx',
+        'HINDSIGHT_API_RERANKER_ONNX_MODEL_PATH': hindsight_reranker_onnx.model_path,
+        'HINDSIGHT_API_RERANKER_ONNX_TOKENIZER_NAME_OR_PATH': hindsight_reranker_onnx.tokenizer_path,
+        'HINDSIGHT_API_RERANKER_ONNX_THREADS': hindsight_reranker_onnx.threads,
+        'HINDSIGHT_API_RERANKER_MAX_CANDIDATES': hindsight_reranker_onnx.max_candidates,
+        'HINDSIGHT_API_MODEL_INIT_TIMEOUT': 300,
+        'HINDSIGHT_API_TEXT_SEARCH_EXTENSION_NATIVE_LANGUAGE': 'simple',
+        'HINDSIGHT_API_ENABLE_KB': 'false',
+        'HINDSIGHT_API_ENABLE_FILE_UPLOAD_API': 'false',
+        'HINDSIGHT_API_DB_POOL_MIN_SIZE': 2,
+        'HINDSIGHT_API_DB_POOL_MAX_SIZE': 20,
+        'HINDSIGHT_API_WORKER_ID': hindsight_worker_id,
+        'HINDSIGHT_API_OPERATION_RETENTION_DAYS': 30,
+        'HINDSIGHT_API_MENTAL_MODEL_MIN_REFRESH_INTERVAL_SECONDS': hindsight_mm_min_refresh_interval,
+        'HINDSIGHT_API_LLM_TRACE_MAX_CHARS': 4000,
+        'HINDSIGHT_API_LOG_FORMAT': 'json',
+        'HF_HUB_OFFLINE': '1',
+        'OMP_NUM_THREADS': 2,
+      } | combine({'HINDSIGHT_API_LLM_BASE_URL': hindsight_llm_base_url} if hindsight_llm_base_url | length > 0 else {})
+        | combine({'HINDSIGHT_API_LLM_REASONING_EFFORT': hindsight_llm_reasoning_effort}
+                  if hindsight_llm_reasoning_effort | length > 0 else {})
+        | combine(hindsight_llm_ops_env)
+        | combine(hindsight_api_extra_env) }}
+
+# Контрольная сумма каждого набора уходит аннотацией и в его Secret, и в шаблон
+# подов, которые его читают: смена ключа перезапускает только их, а роль ждёт,
+# пока кластер применит новый Secret, прежде чем выкатывать поды.
+- name: Assemble the secrets
+  ansible.builtin.set_fact:
+    hindsight_secret_sets:
+      hindsight-postgres:
+        POSTGRES_PASSWORD: "{{ hindsight_postgres_superuser_password }}"
+        HINDSIGHT_DB_PASSWORD: "{{ hindsight_db_password }}"
+      hindsight-api: >-
+        {{ {
+          'HINDSIGHT_API_DATABASE_URL': 'postgresql://' ~ hindsight_postgres_user ~ ':' ~ (hindsight_db_password | urlencode)
+            ~ '@hindsight-postgres:5432/' ~ hindsight_postgres_db,
+          'HINDSIGHT_API_TENANT_API_KEY': hindsight_tenant_api_key,
+        } | combine({'HINDSIGHT_API_LLM_API_KEY': hindsight_llm_api_key} if hindsight_llm_api_key | length > 0 else {})
+          | combine(hindsight_llm_secret_env) }}
+      hindsight-cp:
+        HINDSIGHT_CP_DATAPLANE_API_KEY: "{{ hindsight_tenant_api_key }}"
+        HINDSIGHT_CP_ACCESS_KEY: "{{ hindsight_cp_access_key }}"
+      # Файлы для nginx edge: карта токенов (include внутри map), подмена
+      # Authorization на общий ключ, htpasswd UI.
+      hindsight-edge:
+        clients.map: >-
+          {% for name, token in hindsight_client_tokens | dictsort %}"Bearer {{ token }}" "{{ name }}";
+          {% endfor %}
+        upstream-auth.conf: "proxy_set_header Authorization \"Bearer {{ hindsight_tenant_api_key }}\";\n"
+        htpasswd: "{{ hindsight_ui_htpasswd }}\n"
+  no_log: true
+
+- name: Compute the secrets checksums
+  ansible.builtin.set_fact:
+    hindsight_secret_checksums: >-
+      {{ dict(hindsight_secret_sets.keys()
+         | zip(hindsight_secret_sets.values() | map('to_json') | map('hash', 'sha256'))) }}
+  no_log: true
+
+- name: Render the namespace and cluster classes
+  ansible.builtin.template:
+    src: hindsight-base.yaml.j2
+    dest: "{{ hindsight_k3s_manifests_dir }}/hindsight-base.yaml"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Wait for the namespace
+  ansible.builtin.command:
+    cmd: /usr/local/bin/k3s kubectl get namespace {{ hindsight_namespace }}
+  register: hindsight_ns_wait
+  until: hindsight_ns_wait.rc == 0
+  retries: 30
+  delay: 2
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Render the secrets
+  ansible.builtin.template:
+    src: hindsight-secrets.yaml.j2
+    dest: "{{ hindsight_k3s_manifests_dir }}/hindsight-secrets.yaml"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+# Иначе поды могли бы перезапуститься раньше, чем кластер обновит Secret, и
+# остаться со старыми ключами — их сумма к тому времени уже совпадёт.
+- name: Wait until the cluster has the new secrets
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/k3s
+      - kubectl
+      - -n
+      - "{{ hindsight_namespace }}"
+      - get
+      - secret
+      - "{{ item }}"
+      - -o
+      - jsonpath={.metadata.annotations.hindsight\.gistrec\.cloud/checksum}
+  register: hindsight_secret_wait
+  until: hindsight_secret_wait.stdout == hindsight_secret_checksums[item]
+  retries: 30
+  delay: 2
+  changed_when: false
+  loop: "{{ hindsight_secret_sets.keys() | list }}"
+  when: not ansible_check_mode
+
+- name: Render the workloads
+  ansible.builtin.template:
+    src: hindsight.yaml.j2
+    dest: "{{ hindsight_k3s_manifests_dir }}/hindsight.yaml"
+    owner: root
+    group: root
+    mode: "0600"
+
+# k3s применяет файл асинхронно и ошибки пишет только в события AddOn, поэтому
+# успех прогона проверяется по самим подам. Первый старт: пулл образа и все
+# миграции — до 15 минут. Edge готов и без сертификата: lego выпускает его в
+# фоне (runbook, «Первый деплой»).
+- name: Wait for the rollouts
+  ansible.builtin.command:
+    cmd: /usr/local/bin/k3s kubectl -n {{ hindsight_namespace }} rollout status {{ item }} --timeout=30s
+  register: hindsight_rollout
+  until: hindsight_rollout.rc == 0
+  retries: 30
+  delay: 10
+  changed_when: false
+  loop:
+    - statefulset/hindsight-postgres
+    - deployment/hindsight-api
+    - deployment/hindsight-cp
+    - deployment/hindsight-edge
+  when: not ansible_check_mode
+
+- name: Nightly backup
+  ansible.builtin.import_tasks: backup.yml
+  when: hindsight_backup_enabled

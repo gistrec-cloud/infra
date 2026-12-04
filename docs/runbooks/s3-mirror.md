@@ -15,6 +15,7 @@ Timeweb-хостов не гонять — маршрут Timeweb↔Hetzner те
 | приложения | `gistrec` (14688) | `terraform output -raw s3_access_key` / `s3_secret_key` | все, кроме gistrec-cloud |
 | бэкапы | `gistrec-backups` (14689) | `s3_backups_access_key` / `s3_backups_secret_key` | gistrec-cloud |
 | restic edalle-foodops | `edalle-foodops-backups` | `s3_edalle_foodops_backups_access_key` / `…_secret_key` | edalle-foodops-backup |
+| pg_dump Hindsight (germany-02) | `hindsight-backups` | `s3_hindsight_backups_access_key` / `…_secret_key` | hindsight-backup |
 
 - Endpoint один: `https://s-ed1.cloud.gcore.lu`, region `s-ed1`. Объекты
   публичных бакетов читаются и path-style (`…/recepter/key`), и virtual-host

@@ -1,0 +1,28 @@
+# {{ ansible_managed }}
+# k3s auto-deploy (AddOn hindsight-base): то, без чего не применятся остальные
+# два файла. Удаление файла ресурсы НЕ удаляет — снос описан в README роли.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ hindsight_namespace }}
+---
+# Ниже системных классов (2e9) и без вытеснения: чужие поды Hindsight не
+# выселяет, а при давлении на узел уходит раньше системных.
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: hindsight
+value: {{ hindsight_priority_value }}
+preemptionPolicy: Never
+globalDefault: false
+description: Hindsight workloads
+---
+# Как local-path, но Retain: у штатного класса Delete, и удалённый PVC унёс бы
+# каталог с базой.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: hindsight-local-retain
+provisioner: rancher.io/local-path
+reclaimPolicy: Retain
+volumeBindingMode: WaitForFirstConsumer

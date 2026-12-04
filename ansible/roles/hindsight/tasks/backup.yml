@@ -1,0 +1,74 @@
+---
+# Ночной pg_dump по образцу mysql-backup: дамп снимается внутри пода
+# (pg_dump той же версии, что сервер), шифруется age и уходит в свой storage
+# Gcore. Маркер .last-success читает netdata (filecheck hindsight_backup →
+# backup_marker_stale у парента).
+- name: Require the off-site backup settings
+  ansible.builtin.assert:
+    that:
+      - hindsight_backup_age_recipient is match('^age1[02-9ac-hj-np-z]{58}$')
+      - hindsight_backup_s3_key_id | length > 0
+      - hindsight_backup_s3_secret | length > 0
+    fail_msg: >-
+      hindsight_backup_offsite_enabled без получателя age или ключа S3 — см.
+      hindsight_backup_age_recipient в host_vars и vault_hindsight_backup_s3_*.
+    quiet: true
+  no_log: true
+  when: hindsight_backup_offsite_enabled
+
+- name: Install off-site backup tooling (age + rclone)
+  ansible.builtin.apt:
+    name: [age, rclone]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: hindsight_backup_offsite_enabled
+
+- name: Create the backup directory
+  ansible.builtin.file:
+    path: "{{ hindsight_backup_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+# no_log: ключи S3 (0600, EnvironmentFile юнита).
+- name: Render the backup environment
+  ansible.builtin.template:
+    src: hindsight-backup.env.j2
+    dest: /etc/hindsight-backup.env
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  when: hindsight_backup_offsite_enabled
+
+- name: Install the backup script
+  ansible.builtin.template:
+    src: hindsight-backup.sh.j2
+    dest: /usr/local/bin/hindsight-backup.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install the backup unit and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - hindsight-backup.service
+    - hindsight-backup.timer
+  notify: Reload systemd
+
+- name: Flush handlers before enabling the timer
+  ansible.builtin.meta: flush_handlers
+
+# Только таймер: сам бэкап при деплое не запускается.
+- name: Enable the backup timer
+  ansible.builtin.systemd:
+    name: hindsight-backup.timer
+    enabled: true
+    state: started
