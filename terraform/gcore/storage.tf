@@ -22,6 +22,9 @@ locals {
     # restic edalle-foodops: пишет сам russia-05 (backup.sh), независимый снимок,
     # не зеркало. Свой storage — ключ на VPS не дотягивается до бэкапов MySQL.
     "edalle-foodops-backup" = "edalle-foodops-backups"
+    # pg_dump Hindsight с germany-02 (чужая машина): свой storage, ключ с неё
+    # не дотягивается ни до бэкапов MySQL, ни до бакетов приложений.
+    "hindsight-backup" = "hindsight-backups"
   }
 }
 
@@ -55,6 +58,15 @@ resource "gcore_storage_s3" "edalle_foodops_backups" {
   }
 }
 
+resource "gcore_storage_s3" "hindsight_backups" {
+  name     = "hindsight-backups"
+  location = "s-ed1"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
 resource "gcore_storage_s3_bucket" "this" {
   for_each = local.s3_buckets
 
@@ -63,6 +75,7 @@ resource "gcore_storage_s3_bucket" "this" {
     apps                     = gcore_storage_s3.main.storage_id
     backups                  = gcore_storage_s3.backups.storage_id
     "edalle-foodops-backups" = gcore_storage_s3.edalle_foodops_backups.storage_id
+    "hindsight-backups"      = gcore_storage_s3.hindsight_backups.storage_id
   }[each.value]
 
   lifecycle {
@@ -101,5 +114,15 @@ output "s3_edalle_foodops_backups_access_key" {
 
 output "s3_edalle_foodops_backups_secret_key" {
   value     = gcore_storage_s3.edalle_foodops_backups.generated_secret_key
+  sensitive = true
+}
+
+output "s3_hindsight_backups_access_key" {
+  value     = gcore_storage_s3.hindsight_backups.generated_access_key
+  sensitive = true
+}
+
+output "s3_hindsight_backups_secret_key" {
+  value     = gcore_storage_s3.hindsight_backups.generated_secret_key
   sensitive = true
 }
