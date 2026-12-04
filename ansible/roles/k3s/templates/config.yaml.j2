@@ -28,3 +28,8 @@ disable:
 kubelet-arg:
   - fail-swap-on=false
 {% endif %}
+{% if k3s_nodeport_addresses | length > 0 %}
+
+kube-proxy-arg:
+  - {{ ('nodeport-addresses=' ~ k3s_nodeport_addresses) | to_json }}
+{% endif %}
