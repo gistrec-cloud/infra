@@ -3,10 +3,15 @@
 # (host_vars); manual edits here are overwritten on the next ansible run.
 # Netdata auto-charts every scraped series under prometheus.<job>.<metric> —
 # health.d alarms bind to those contexts.
+# autodetection_retry: a job whose app is down when go.d starts (both restarted by
+# the same play, or the app mid-deploy) fails its first check. Default retry is 0 —
+# the job stays dead until the next netdata restart and its value alarms go silent
+# (edalle_recipe_bot, 04.12.2026: four days blind, a YouTube outage unnoticed).
 jobs:
 {% for job in netdata_prometheus_jobs %}
   - name: {{ job.name }}
     url: {{ job.url }}
+    autodetection_retry: 60
 {% if job.selector is defined %}
     selector:
       allow: {{ job.selector | to_json }}
