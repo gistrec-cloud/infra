@@ -117,7 +117,7 @@ infra/
 | `common`   | Admin user, SSH key auth + sshd hardening, base packages, system hostname (`common_hostname`) |
 | `firewall` | nftables default-drop ruleset + fail2ban jails (sshd, nginx-http-auth, nginx-honeypot on web hosts) |
 | `nginx`    | Install nginx, reconcile vhosts from the apps registry, generate the geo fronts from `geo.json` |
-| `tls`      | Per-zone wildcard Let's Encrypt certs via DNS-01 (Cloudflare, plus vendored hooks for Porkbun-hosted zones and a CNAME alias into Cloudflare for zones on Gcore) — any host can serve any domain |
+| `tls`      | Per-zone wildcard Let's Encrypt certs via DNS-01 (Cloudflare, plus vendored hooks for Porkbun-hosted zones) — any host can serve any domain |
 | `nodeapp`  | Early Node.js/pm2 runtime bootstrap; legacy host-vars apps deploy later |
 | `apppm2`   | Reconcile registry PM2 apps: bootstrap desired names, delete previously managed stale names |
 | `appstatic`| Registry-driven static bundles — built on fresh hosts, served by vhosts |
@@ -200,24 +200,14 @@ geo.json
 carries the very same vhost file and reads the bucket directly, `meow` keeps its
 own copy of one static page (its `deploy.sh` uploads to both hosts). `"geo": false` marks an apex name: a
 zone cannot be delegated one subdomain at a time, so `clear-transcript-bot.ru`
-gets the front but no geo record until its whole zone moves to Gcore.
-
-`"apex": true` is that move done: the registrar delegates the whole zone to
-Gcore, `terraform/dns` writes no NS pair, and the zone's other records (mail,
-verification TXT) go to `zone_records` in `terraform/gcore/terraform.tfvars`.
-Its certificate needs no Gcore key on the hosts: `_acme-challenge.<zone>` is a
-CNAME into a Cloudflare zone, and the `tls` role answers DNS-01 there
-(`tls_alias_zones`).
+gets the front but no geo record until its whole zone moves to Gcore (which also
+needs DNS-01 hooks for Gcore, the way `tls` already vendors them for Porkbun).
 
 Before enrolling a name, note the 2026-10-03 measurement: both datacentre
 paths are clean in both directions. From Hetzner and from russia-03 every
 fleet name returns in full (a 2.6 MB page in 0.7 s). The truncation lives on
 consumer ISP paths, which no fleet host can observe, so whether to enrol a name
 depends on who its visitors are. A probe from the fleet can't decide it.
-The other direction is not always clean: on 2026-12-11 a quarter of new TCP
-connections from finland-01 to russia-03's public ports died (the SYN-ACK was
-lost on its way back), while over wg none did. That put `a1x.tech`, served from
-russia-03, behind a front on finland-01.
 
 ## Sharing one-off files
 
