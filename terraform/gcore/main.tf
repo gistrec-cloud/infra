@@ -14,6 +14,9 @@
 # это не трогает — *.gistrec.cloud покрывает имена, а DNS-01 для wildcard
 # проходит в родительской зоне. Отсюда и "geo": false у apex-имён: зону по
 # поддомену не делегировать, им geo недоступен до переезда зоны целиком.
+#
+# Переехавшая зона помечена "apex": true. Её делегирует регистратор, и все её
+# записи, кроме geo-A на вершине, живут здесь же: var.zone_records.
 
 locals {
   geo = jsondecode(file("${path.module}/../../geo.json"))
@@ -22,6 +25,16 @@ locals {
     for name, cfg in local.geo.names : name
     if try(cfg.geo, true)
   ]
+
+  apex_zones = [
+    for name, cfg in local.geo.names : name
+    if try(cfg.geo, true) && try(cfg.apex, false)
+  ]
+
+  # Gcore хранит RRset: записи с одним именем и типом — один ресурс.
+  zone_rrsets = {
+    for r in var.zone_records : "${r.zone}:${r.name}:${r.type}" => r...
+  }
 }
 
 resource "gcore_dns_zone" "this" {
@@ -95,6 +108,34 @@ resource "gcore_dns_zone_record" "apex" {
     # default = запасной ответ для всех, кого не поймало правило выше.
     meta {
       default = true
+    }
+  }
+}
+
+resource "gcore_dns_zone_record" "zone" {
+  for_each = local.zone_rrsets
+
+  zone   = gcore_dns_zone.this[each.value[0].zone].name
+  domain = each.value[0].name
+  type   = each.value[0].type
+  ttl    = each.value[0].ttl
+
+  dynamic "resource_record" {
+    for_each = each.value
+    content {
+      content = resource_record.value.priority == null ? resource_record.value.content : "${resource_record.value.priority} ${resource_record.value.content}"
+      enabled = true
+    }
+  }
+
+  lifecycle {
+    precondition {
+      condition     = contains(local.apex_zones, each.value[0].zone)
+      error_message = "zone_records: ${each.value[0].zone} is not an \"apex\": true zone in geo.json."
+    }
+    precondition {
+      condition     = length(distinct([for r in each.value : r.ttl])) == 1
+      error_message = "zone_records: one RRset, one TTL (${each.key})."
     }
   }
 }

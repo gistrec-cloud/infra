@@ -18,13 +18,14 @@ locals {
 
   geo = jsondecode(file("${path.module}/../../geo.json"))
 
+  # Зону целиком ("apex": true) делегирует регистратор, а не NS-пара здесь.
   geo_ns_records = [
     for pair in setproduct(
-      [for name, cfg in local.geo.names : name if try(cfg.geo, true)],
+      [for name, cfg in local.geo.names : name if try(cfg.geo, true) && !try(cfg.apex, false)],
       local.gcore_nameservers
       ) : {
-      # Родительская зона = имя без первой метки. Делегировать можно только
-      # поддомен, так что у любого имени отсюда метка есть.
+      # Родительская зона = имя без первой метки: apex-зоны отфильтрованы выше,
+      # остаются поддомены зон Cloudflare.
       zone     = join(".", slice(split(".", pair[0]), 1, length(split(".", pair[0]))))
       name     = pair[0]
       type     = "NS"

@@ -8,3 +8,11 @@ host_ips = {
   "finland-01" = "203.0.113.10"
   "russia-03"  = "198.51.100.20"
 }
+
+# Записи зон, переехавших в Gcore целиком ("apex": true в geo.json), кроме
+# geo-A на вершине. TXT без кавычек.
+zone_records = [
+  { zone = "zone-example.tech", type = "MX", name = "zone-example.tech", content = "mx.example.net", priority = 10 },
+  { zone = "zone-example.tech", type = "TXT", name = "zone-example.tech", content = "v=spf1 mx ~all" },
+  { zone = "zone-example.tech", type = "CNAME", name = "_acme-challenge.zone-example.tech", content = "zone-example.tech.acme.example.com" },
+]
