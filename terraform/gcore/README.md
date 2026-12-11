@@ -25,22 +25,6 @@ to finland-01 over wg (`ansible/apps.yml`, the `*-rf` entries). The TLS wildcard
 `*.gistrec.cloud` still covers every name and its DNS-01 still runs in the parent
 zone, so delegation costs no cert work.
 
-## Whole zones
-
-A name marked `"apex": true` in `geo.json` is a whole zone moved to Gcore
-(`a1x.tech`): the registrar points its NS at `ns1.gcorelabs.net` and
-`ns2.gcdn.services`, `terraform/dns` writes no NS pair for it, and Gcore must
-carry every record of the zone, not just the geo A. Those records live in
-`zone_records` (`terraform.tfvars`, shape in the example); records with one
-name and type form one RRset. TXT goes in unquoted. `_acme-challenge.<zone>` is
-a CNAME into Cloudflare for the `tls` role (`tls_alias_zones`).
-
-Move order: copy the records here and apply, check them against the Gcore
-servers (below), roll out the front, and only then change NS at the registrar.
-Remove the zone from `terraform/dns` once the old NS have expired from caches:
-the `.tech` delegation carries 900 s, but Cloudflare answers its own NS with
-86400 s, so give it two days.
-
 ## Filter pipeline
 
 Order matters — filters run as a chain, each narrowing what the next one sees:
@@ -78,8 +62,8 @@ direnv exec terraform/gcore terraform -chdir=terraform/gcore plan
 
 ## Verifying geo rules
 
-Query the Gcore nameservers directly — this works before delegation, so rules
-and a moved zone's records can be checked without any downtime:
+Query the Gcore nameservers directly — this works before delegation, so rules can
+be checked without any downtime:
 
 ```bash
 dig +short @ns1.gcorelabs.net glucose.gistrec.cloud A   # from the EU → 62.238.12.36

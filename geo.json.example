@@ -15,14 +15,9 @@
     "  front   proxy = the OTHER side gets a generated vhost proxying to origin",
     "          over wg; none = it already serves the name itself (its own copy,",
     "          or the very same vhost file).",
-    "  geo     false for an apex name whose zone stays in Cloudflare: a zone",
-    "          cannot be delegated by subdomain, so no Gcore zone and no NS",
-    "          pair — the A record stays in the parent DNS and only the front",
-    "          is generated.",
-    "  apex    true = the name is a whole zone moved to Gcore: the registrar",
-    "          delegates it, so terraform/dns writes no NS pair, and Gcore",
-    "          carries the rest of its records too (zone_records in",
-    "          terraform/gcore/terraform.tfvars).",
+    "  geo     false for an apex name: a zone cannot be delegated by subdomain,",
+    "          so no Gcore zone and no NS pair — the A record stays in the",
+    "          parent DNS and only the front is generated.",
     "  cert    letsencrypt lineage override. Default: the name minus its first",
     "          label (apex names use themselves).",
     "  notes   one line, lands in the generated vhost's header.",
@@ -65,12 +60,6 @@
       "front": "proxy",
       "geo": false,
       "notes": "apex — geo невозможен, пока зона не делегирована целиком"
-    },
-    "zone-example.tech": {
-      "origin": "russia-03",
-      "front": "proxy",
-      "apex": true,
-      "notes": "зона целиком в Gcore, NS у регистратора"
     }
   }
 }

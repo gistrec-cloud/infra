@@ -31,12 +31,6 @@ all:
     #   example.net: ["*.example.net"]
     # tls_porkbun_api_key: "..."
     # tls_porkbun_secret_api_key: "..."
-    # Zones moved to Gcore whole ("apex": true in geo.json): no key on the
-    # hosts. _acme-challenge.<zone> is a CNAME (terraform/gcore zone_records)
-    # to <zone>.<tls_acme_alias_domain>, which sits in a tls_zones zone.
-    # tls_alias_zones:
-    #   example.tech: ["*.example.tech"]
-    # tls_acme_alias_domain: acme.example.com
     # Mesh service names (A records on wg IPs in terraform/dns): the wireguard
     # role pins them in /etc/hosts on every mesh member, with the address its
     # zone's nameserver returns.
