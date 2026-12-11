@@ -26,6 +26,7 @@ import urllib.request
 API = "https://api.cloudflare.com/client/v4"
 ALIAS_CONF = "/etc/letsencrypt/cf-alias.conf"
 CF_INI = "/etc/letsencrypt/dns-cloudflare.ini"
+TTL = 60  # Cloudflare's floor
 
 
 def setting(path, key):
@@ -88,7 +89,7 @@ def main():
     if target != name:
         print(f"cf-alias-hook: _acme-challenge.{domain} must be a CNAME to {name}, resolves to {target or 'nothing'}", file=sys.stderr)
 
-    cf("POST", f"/zones/{zone_id}/dns_records", token, {"type": "TXT", "name": name, "content": f'"{value}"', "ttl": 60})
+    cf("POST", f"/zones/{zone_id}/dns_records", token, {"type": "TXT", "name": name, "content": f'"{value}"', "ttl": TTL})
 
     # Let's Encrypt asks the authoritative servers; wait until one serves it.
     servers = dig("NS", zone).split()
@@ -97,6 +98,10 @@ def main():
     ns = servers[0]
     for _ in range(30):
         if value in dig("TXT", name, f"@{ns}"):
+            # Every host renews this zone through the same name. A resolver
+            # of Let's Encrypt that saw the other host's values in the last
+            # TTL would miss ours (finland-01, 2026-12-12), so outlast it.
+            time.sleep(TTL + 5)
             return
         time.sleep(10)
     sys.exit(f"TXT {name} not visible on {ns} after 300s")
