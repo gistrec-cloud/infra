@@ -23,9 +23,17 @@ TAG="dotenv-backup"
 # germany-02 is not our box (netdata only) — never read files there.
 EXCLUDE="germany-02"
 
+# Colour only on a terminal, per stream (NO_COLOR honoured): changed = green,
+# unchanged = dim, FAIL = red, WARN = yellow.
+c_ok="" c_dim="" c_end="" c_fail="" c_warn="" c_eend=""
+if [ -z "${NO_COLOR:-}" ]; then
+  [ -t 1 ] && { c_ok=$'\033[1;32m'; c_dim=$'\033[2m'; c_end=$'\033[0m'; }
+  [ -t 2 ] && { c_fail=$'\033[1;31m'; c_warn=$'\033[33m'; c_eend=$'\033[0m'; }
+fi
+
 cd "$(dirname "$0")/../ansible"
 REG="apps.yml"
-[ -f "$REG" ] || { echo "FAIL: $REG not found — copy apps.yml.example and fill it in" >&2; exit 1; }
+[ -f "$REG" ] || { echo "${c_fail}FAIL: $REG not found — copy apps.yml.example and fill it in${c_eend}" >&2; exit 1; }
 
 list_only=false
 filter=()
@@ -61,7 +69,7 @@ if [ ${#filter[@]} -gt 0 ]; then
 [print(h) for h in json.load(sys.stdin)["_meta"]["hostvars"]]' <<<"$INV")
   for x in "${filter[@]}"; do
     grep -qxF -- "$x" <<<"$known" \
-      || { echo "FAIL: unknown host '$x' (known: $(xargs <<<"$known"))" >&2; exit 1; }
+      || { echo "${c_fail}FAIL: unknown host '$x' (known: $(xargs <<<"$known"))${c_eend}" >&2; exit 1; }
   done
 fi
 
@@ -106,7 +114,7 @@ PY
 # is unreachable; the per-title lookups below are then purely local.
 if ! $list_only; then
   ITEMS=$(op item list --vault "$VAULT" --format json) || {
-    echo "FAIL: op item list failed (1Password locked?) — aborting before any create" >&2
+    echo "${c_fail}FAIL: op item list failed (1Password locked?) — aborting before any create${c_eend}" >&2
     exit 1
   }
 fi
@@ -119,7 +127,7 @@ sshc_for() { # <host> — fills the global sshc array
   local ip user key
   IFS='|' read -r ip user key <<<"$(render_conn "$1")"
   [ -n "$ip" ] && [ -n "$user" ] && [ -n "$key" ] \
-    || { echo "FAIL: could not render connection vars for $1" >&2; exit 1; }
+    || { echo "${c_fail}FAIL: could not render connection vars for $1${c_eend}" >&2; exit 1; }
   key="${key/#\~/$HOME}"
   # -n: stdin from /dev/null, so ssh calls inside read loops cannot swallow
   # the loop's own input.
@@ -150,14 +158,14 @@ while IFS=$'\t' read -r app host rel; do
 
   sshc_for "$host"
   if ! want=$("${sshc[@]}" "sha256sum < \"\$HOME/$rel\"" 2>/dev/null | cut -d' ' -f1) || [ -z "$want" ]; then
-    echo "FAIL $title — cannot read ~/$rel on $host (file missing / registry drift / SSH failure)" >&2
+    echo "${c_fail}FAIL $title — cannot read ~/$rel on $host (file missing / registry drift / SSH failure)${c_eend}" >&2
     fail=1
     continue
   fi
 
   ids=$(ids_for "$title")
   if [ "$(printf '%s\n' "$ids" | sed '/^$/d' | wc -l | tr -d ' ')" -gt 1 ]; then
-    echo "FAIL $title — several 1P items share this title; keep the newest, archive the rest:" >&2
+    echo "${c_fail}FAIL $title — several 1P items share this title; keep the newest, archive the rest:${c_eend}" >&2
     printf '%s\n' "$ids" | sed 's/^/  op item delete --archive /' >&2
     fail=1
     continue
@@ -169,13 +177,13 @@ while IFS=$'\t' read -r app host rel; do
   if [ -n "$id" ]; then
     stored=$(op document get "$id" --vault "$VAULT" | shasum -a 256 | cut -d' ' -f1) || stored=""
     if [ "$stored" = "$want" ]; then
-      echo "OK   $title (unchanged, sha256 verified)"
+      echo "${c_dim}OK   $title (unchanged, sha256 verified)${c_end}"
       continue
     fi
   fi
 
   if ! "${sshc[@]}" "cat \"\$HOME/$rel\"" > "$TMP"; then
-    echo "FAIL $title — ssh dropped while downloading ~/$rel from $host" >&2
+    echo "${c_fail}FAIL $title — ssh dropped while downloading ~/$rel from $host${c_eend}" >&2
     fail=1
     continue
   fi
@@ -183,7 +191,7 @@ while IFS=$'\t' read -r app host rel; do
   # download or a mid-run edit — either way this payload must not reach 1P.
   have=$(shasum -a 256 < "$TMP" | cut -d' ' -f1)
   if [ "$have" != "$want" ]; then
-    echo "FAIL $title — ~/$rel changed between hash and download ($have != $want)" >&2
+    echo "${c_fail}FAIL $title — ~/$rel changed between hash and download ($have != $want)${c_eend}" >&2
     fail=1
     continue
   fi
@@ -192,7 +200,7 @@ while IFS=$'\t' read -r app host rel; do
   # "expected data on stdin but none found" (op 2.35).
   if [ -n "$id" ]; then
     if ! cat "$TMP" | op document edit "$id" --vault "$VAULT" - >/dev/null; then
-      echo "FAIL $title — op document edit failed" >&2
+      echo "${c_fail}FAIL $title — op document edit failed${c_eend}" >&2
       fail=1
       continue
     fi
@@ -202,7 +210,7 @@ while IFS=$'\t' read -r app host rel; do
         --title "$title" --file-name "$fname" --tags "$TAG" \
         --format json | python3 -c 'import json,sys
 d=json.load(sys.stdin); print(d.get("uuid") or d.get("id"))'); then
-      echo "FAIL $title — op document create failed" >&2
+      echo "${c_fail}FAIL $title — op document create failed${c_eend}" >&2
       fail=1
       continue
     fi
@@ -210,14 +218,14 @@ d=json.load(sys.stdin); print(d.get("uuid") or d.get("id"))'); then
   fi
 
   if ! got=$(op document get "$id" --vault "$VAULT" | shasum -a 256 | cut -d' ' -f1); then
-    echo "FAIL $title — cannot read the Document back to verify" >&2
+    echo "${c_fail}FAIL $title — cannot read the Document back to verify${c_eend}" >&2
     fail=1
     continue
   fi
   if [ "$want" = "$got" ]; then
-    echo "OK   $title ($action, sha256 verified)"
+    echo "${c_ok}OK   $title ($action, sha256 verified)${c_end}"
   else
-    echo "FAIL $title — hash mismatch after upload" >&2
+    echo "${c_fail}FAIL $title — hash mismatch after upload${c_eend}" >&2
     fail=1
   fi
 done <<<"$ENTRIES"
@@ -243,7 +251,7 @@ while IFS= read -r host; do
     [ -n "$f" ] || continue
     rel="${f#/home/*/}"
     if ! grep -qxF "$rel" <<<"$regset"; then
-      echo "WARN unregistered env file on $host: ~/$rel — add it to ansible/$REG" >&2
+      echo "${c_warn}WARN unregistered env file on $host: ~/$rel — add it to ansible/$REG${c_eend}" >&2
       fail=1
     fi
   done < <("${sshc[@]}" "$FIND_CMD")
