@@ -49,6 +49,17 @@
     quiet: true
   when: tls_porkbun_zones | length > 0
 
+- name: Refuse to run half-configured (alias zones)
+  ansible.builtin.assert:
+    that:
+      - tls_acme_alias_domain | length > 0
+      - (tls_acme_alias_domain.split('.')[-2:] | join('.')) in tls_zones
+    fail_msg: >-
+      tls_alias_zones is set but tls_acme_alias_domain is empty or does not
+      sit in a tls_zones zone (the Cloudflare token must reach it).
+    quiet: true
+  when: tls_alias_zones | length > 0
+
 - name: Install certbot + Cloudflare DNS plugin
   ansible.builtin.apt:
     name:
@@ -246,6 +257,89 @@
        | symmetric_difference([item.item.key] + item.item.value)
        | length > 0
 
+# ── Alias zones: DNS-01 through a CNAME into Cloudflare. The renewal conf
+# records the hooks, so the stock timer renews these lineages too.
+- name: Point the alias hook at its Cloudflare name
+  ansible.builtin.copy:
+    dest: /etc/letsencrypt/cf-alias.conf
+    content: |
+      # ANSIBLE MANAGED (tls role). Read by cf-alias-hook.py: _acme-challenge.<zone>
+      # is a CNAME to <zone>.ALIAS_DOMAIN.
+      ALIAS_DOMAIN={{ tls_acme_alias_domain }}
+    owner: root
+    group: root
+    mode: "0644"
+  when: tls_alias_zones | length > 0
+
+- name: Install the alias DNS-01 certbot hook
+  ansible.builtin.copy:
+    src: cf-alias-hook.py
+    dest: /etc/letsencrypt/cf-alias-hook.py
+    owner: root
+    group: root
+    mode: "0755"
+  when: tls_alias_zones | length > 0
+
+# rc 43 = the lineage exists but renews another way (a zone that moved off
+# Cloudflare): certbot would keep the cert and its old renewal conf, and the
+# next renewal would fail against DNS that no longer answers for the zone.
+- name: Read the SAN set and renewal method of each alias zone certificate
+  ansible.builtin.shell:
+    cmd: >-
+      test -e /etc/letsencrypt/live/{{ item.key }}/cert.pem || exit 42;
+      grep -qF cf-alias-hook.py /etc/letsencrypt/renewal/{{ item.key }}.conf || exit 43;
+      openssl x509 -noout -ext subjectAltName
+      -in /etc/letsencrypt/live/{{ item.key }}/cert.pem
+  loop: "{{ tls_alias_zones | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: tls_alias_san_probe
+  failed_when: tls_alias_san_probe.rc not in [0, 42, 43]
+  changed_when: false
+  check_mode: false
+
+- name: Rehearse alias issuance on LE staging (new zone, changed SAN set or method)
+  ansible.builtin.command:
+    cmd: >-
+      certbot certonly --non-interactive --agree-tos --dry-run
+      --email {{ tls_acme_email }}
+      --manual --preferred-challenges dns
+      --manual-auth-hook "/etc/letsencrypt/cf-alias-hook.py auth"
+      --manual-cleanup-hook "/etc/letsencrypt/cf-alias-hook.py cleanup"
+      --cert-name {{ item.item.key }}
+      -d {{ ([item.item.key] + item.item.value) | join(' -d ') }}
+  changed_when: true
+  loop: "{{ tls_alias_san_probe.results }}"
+  loop_control:
+    label: "{{ item.item.key }}"
+  when: >-
+    item.rc != 0
+    or (item.stdout | regex_findall('DNS:([^,\s]+)'))
+       | symmetric_difference([item.item.key] + item.item.value)
+       | length > 0
+
+# --force-renewal: with the same SAN set and the cert not due, certbot would
+# otherwise keep the old lineage and its old renewal method.
+- name: Issue per-zone wildcard certificates via the alias hook
+  ansible.builtin.command:
+    cmd: >-
+      certbot certonly --non-interactive --agree-tos --force-renewal
+      --email {{ tls_acme_email }}
+      --manual --preferred-challenges dns
+      --manual-auth-hook "/etc/letsencrypt/cf-alias-hook.py auth"
+      --manual-cleanup-hook "/etc/letsencrypt/cf-alias-hook.py cleanup"
+      --cert-name {{ item.item.key }}
+      -d {{ ([item.item.key] + item.item.value) | join(' -d ') }}
+  changed_when: true
+  loop: "{{ tls_alias_san_probe.results }}"
+  loop_control:
+    label: "{{ item.item.key }}"
+  when: >-
+    item.rc != 0
+    or (item.stdout | regex_findall('DNS:([^,\s]+)'))
+       | symmetric_difference([item.item.key] + item.item.value)
+       | length > 0
+
 # Netdata's x509check reads the public fullchain files straight off the disk.
 # certbot keeps live/ and archive/ at 0700 — grant the netdata user TRAVERSE
 # only (x) on the directories: fullchain.pem is 0644 and becomes readable,
@@ -261,7 +355,7 @@
     state: present
   vars:
     tls_all_lineages: >-
-      {{ (tls_zones | list) + (tls_porkbun_zones | list)
+      {{ (tls_zones | list) + (tls_porkbun_zones | list) + (tls_alias_zones | list)
          + (tls_extra_lineages | default([])) }}
   loop: >-
     {{ ['/etc/letsencrypt/live', '/etc/letsencrypt/archive']
