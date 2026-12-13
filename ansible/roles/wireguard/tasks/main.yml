@@ -90,3 +90,29 @@
     state: started
     daemon_reload: true
   when: wireguard_egress_src | length > 0
+
+# Контейнеры публикуют порты на wg-адресе (incident-triage 10.10.0.4:8092,
+# qdrant 10.10.0.3:6333): если docker стартует при загрузке раньше wg0, bind
+# падает, и после неудачного старта docker контейнер не перезапускает. Drop-in
+# безвреден там, где docker нет; Wants (не Requires) — без wg0 docker всё равно
+# стартует.
+- name: Docker directory for drop-ins
+  ansible.builtin.file:
+    path: /etc/systemd/system/docker.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Docker starts after wg0
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/docker.service.d/10-after-wireguard.conf
+    content: |
+      # Ansible managed — wireguard role.
+      [Unit]
+      Wants=wg-quick@wg0.service
+      After=wg-quick@wg0.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd for the docker drop-in
