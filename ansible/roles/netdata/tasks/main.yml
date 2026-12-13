@@ -393,8 +393,8 @@
   ansible.builtin.set_fact:
     netdata_triage_hook_token: >-
       {{ netdata_triage_env
-         | regex_search('^TRIAGE_HOOK_TOKEN=["\']?([^"\'\\s]+)', '\\1', multiline=True)
-         | default([''], true) | first }}
+         | regex_findall('^TRIAGE_HOOK_TOKEN=["\']?([A-Za-z0-9_.-]+)', multiline=True)
+         | first | default('') }}
   no_log: true
   when: >-
     netdata_triage_token_file.stat is defined
