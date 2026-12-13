@@ -407,7 +407,7 @@
   no_log: true
   # refresh без ключа в 1Password должен упасть, а не вернуть старый токен.
   when: >-
-    netdata_triage_hook_url | length > 0 and netdata_triage_hook_token | length == 0
+    netdata_triage_token_file.stat.exists | default(false)
     and not netdata_triage_hook_refresh | bool
 
 - name: Use the stored triage hook token
