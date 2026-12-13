@@ -140,8 +140,12 @@ incident-triage на finland-01 с полями аларма, `message_id` и ч
 - Не шлётся: CLEAR/REMOVED, правка уже открытого эпизода (снижение до
   WARNING), досылка после заглушки, уборка.
 - Токен — ключ `TRIAGE_HOOK_TOKEN` из 1P-документа «dotenv incident-triage»
-  (vault «Gistrec Cloud»), того же `.env`, что получает сервис; роль кладёт его
-  в `health_alarm_notify.conf` (0640 root:netdata). Нет ключа — роль падает.
+  (vault «Gistrec Cloud»), того же `.env`, что получает сервис. Как env-файлы
+  apppm2, только восстановление: из 1Password он берётся, лишь когда на хосте
+  нет `/etc/netdata/triage-hook-token` (0640 root:netdata), остальные прогоны
+  читают файл без Touch ID. После ротации:
+  `-e netdata_triage_hook_refresh=true`. Роль кладёт токен в
+  `health_alarm_notify.conf`; нет ключа — роль падает.
 - Сервис читает API парента (`:19999`) по wg: правило `firewall_allow_tcp`
   с wg-IP finland-01 уже есть — оно же для стрима.
 

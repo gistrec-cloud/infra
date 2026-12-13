@@ -376,8 +376,16 @@
   when: netdata_telegram_bot_token | length > 0 and netdata_telegram_chat_id | length > 0
 
 # Токен хука разбора — из того же 1P-документа, что раскладывается в .env
-# сервиса на finland-01: один `op` за прогон. Ключа в документе нет — ошибка,
-# а не тихо выключенный хук.
+# сервиса на finland-01. Как env-файлы apppm2 — только восстановление: `op`
+# (Touch ID) зовётся, лишь когда на хосте нет /etc/netdata/triage-hook-token или
+# задан -e netdata_triage_hook_refresh=true; иначе токен читается с хоста (и в
+# --check тоже). Ключа в документе нет — ошибка, а не тихо выключенный хук.
+- name: Check the stored triage hook token
+  ansible.builtin.stat:
+    path: /etc/netdata/triage-hook-token
+  register: netdata_triage_token_file
+  when: netdata_triage_hook_url | length > 0 and netdata_triage_hook_token | length == 0
+
 - name: Triage hook token from 1Password (dotenv incident-triage)
   vars:
     netdata_triage_env: >-
@@ -388,14 +396,46 @@
          | regex_search('^TRIAGE_HOOK_TOKEN=["\']?([^"\'\\s]+)', '\\1', multiline=True)
          | default([''], true) | first }}
   no_log: true
-  when: netdata_triage_hook_url | length > 0 and netdata_triage_hook_token | length == 0
+  when: >-
+    netdata_triage_token_file.stat is defined
+    and (netdata_triage_hook_refresh | bool or not netdata_triage_token_file.stat.exists)
+
+- name: Read the stored triage hook token
+  ansible.builtin.slurp:
+    src: /etc/netdata/triage-hook-token
+  register: netdata_triage_token_stored
+  no_log: true
+  # refresh без ключа в 1Password должен упасть, а не вернуть старый токен.
+  when: >-
+    netdata_triage_hook_url | length > 0 and netdata_triage_hook_token | length == 0
+    and not netdata_triage_hook_refresh | bool
+
+- name: Use the stored triage hook token
+  ansible.builtin.set_fact:
+    netdata_triage_hook_token: "{{ netdata_triage_token_stored.content | b64decode | trim }}"
+  no_log: true
+  when: netdata_triage_token_stored.content is defined
 
 - name: Refuse a triage hook without a token
   ansible.builtin.assert:
     that: netdata_triage_hook_token | length > 0
-    fail_msg: TRIAGE_HOOK_TOKEN is missing from the 1Password document "dotenv incident-triage"
+    fail_msg: >-
+      No TRIAGE_HOOK_TOKEN: missing from the 1Password document "dotenv incident-triage"
+      or /etc/netdata/triage-hook-token is empty (rerun with -e netdata_triage_hook_refresh=true)
     quiet: true
   when: netdata_triage_hook_url | length > 0
+
+- name: Store the triage hook token
+  ansible.builtin.copy:
+    content: "{{ netdata_triage_hook_token }}\n"
+    dest: /etc/netdata/triage-hook-token
+    owner: root
+    group: netdata
+    mode: "0640"
+  no_log: true
+  when: >-
+    netdata_triage_token_file.stat is defined
+    and (netdata_triage_hook_refresh | bool or not netdata_triage_token_file.stat.exists)
 
 # alarm-notify.sh re-reads this file on every notification — no restart needed.
 # no_log: the rendered file carries the Telegram, Pushover and triage hook tokens.

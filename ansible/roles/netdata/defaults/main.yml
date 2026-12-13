@@ -37,8 +37,11 @@ netdata_telegram_chat_id: ""
 # не трогается. Токен по умолчанию берётся из env-файла самого сервиса — ключ
 # TRIAGE_HOOK_TOKEN документа «dotenv incident-triage» (vault «Gistrec Cloud»):
 # одна ротация на обе стороны. Непустое значение здесь перекрывает 1Password.
+# Из 1Password токен берётся один раз и хранится на хосте в
+# /etc/netdata/triage-hook-token; после ротации — -e netdata_triage_hook_refresh=true.
 netdata_triage_hook_url: ""
 netdata_triage_hook_token: ""
+netdata_triage_hook_refresh: false
 
 # Pushover escalation (replaced the Twilio SMS path 2026-07-19). Empty token =
 # the template renders telegram-only. netdata_pushover_roles maps alarm `to:`
