@@ -49,9 +49,14 @@
 #     root: <path under dir>
 #   docker:                    # appdocker role — dependencies, started before apps
 #     containers: [{name, image, command, network_mode, volumes, env, restart_policy,
-#                   memory, cpus, published_ports, env_file}]
+#                   memory, cpus, published_ports, env_file, build}]
 #                              # env_file (абсолютный путь) — env-файлы app из 1P
 #                              # (как у env-only app) скачиваются до старта контейнера
+#                              # build: {repo: owner/name, version: main} — образ
+#                              # собирается на хосте: репо клонируется в <dir>/src
+#                              # (ключ admin-пользователя, tip version на каждом прогоне),
+#                              # образ <image>:<commit[:12]>, image — локальное имя
+#                              # без registry; новый коммит пересоздаёт контейнер
 #     compose: <dir>           # docker compose project dir (relative to home; "." = home)
 #   deploy_keys:               # CI keys, installed with command=...,restrict
 #     - {key: "ssh-ed25519 AAA... comment", command: "/usr/bin/rrsync -wo <dir>"}
@@ -81,3 +86,16 @@ apps:
     env: [.env.prod, .env.staging]    # items: dotenv my-bot-prod / -staging
     notes: also needs redis on the same host
     alert_chats: ["-1001234567890"]   # чат разработки: «my-bot недоступен» / «снова работает»
+  incident-triage:                    # контейнер из приватного репо, собранный на хосте
+    host: web-01
+    dir: incident-triage
+    docker:
+      containers:
+        - name: incident-triage
+          image: incident-triage      # локальный образ, без registry
+          build: {repo: you/incident-triage, version: main}
+          memory: 256m
+          cpus: 0.5
+          published_ports: ["10.10.0.4:8090:8090"]
+          volumes: ["incident-triage-data:/data"]
+          env_file: "/home/{{ admin_user }}/incident-triage/.env"

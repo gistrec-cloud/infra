@@ -13,6 +13,18 @@
 # the same `dotenv <env_item|key>` documents, dir and restore-only gate
 # (-e apppm2_env_refresh=true forces the pull). Containers without env_file
 # never touch 1Password.
+#
+# Locally built images (no registry auth on the host): a container with
+# build: {repo: owner/name, version: main} gets its repo cloned into
+# ~/<app dir>/src as the admin user (its key has GitHub access; version
+# defaults to main, the tip is pulled on every run), the image built there
+# as <image>:<commit[:12]>, and the container run from that tag — a new
+# commit recreates the container, the same commit changes nothing. Containers
+# without build run item.image as is.
+# Check mode: git reports the remote tip (ls-remote) without cloning, the
+# build and container tasks only report "changed" for a new commit; if the
+# tip can't be resolved the build is skipped and the container is checked
+# against the untagged image name.
 - name: Select this host's docker workloads
   ansible.builtin.set_fact:
     appdocker_apps: >-
@@ -54,10 +66,53 @@
     and appdocker_app.value.docker.containers
     | selectattr('env_file', 'defined') | list | length > 0
 
+- name: Clone the source of locally built images
+  ansible.builtin.git:
+    repo: "git@github.com:{{ item.1.build.repo }}.git"
+    dest: "/home/{{ admin_user }}/{{ item.0.value.dir }}/src"
+    version: "{{ item.1.build.version | default('main') }}"
+    update: true
+    accept_newhostkey: true
+  become: true
+  become_user: "{{ admin_user }}"
+  register: appdocker_git
+  loop: "{{ appdocker_apps | subelements('value.docker.containers') }}"
+  loop_control:
+    label: "{{ item.1.name }}"
+  when: item.1.build is defined
+
+# name -> commit[:12] of the checkout; no entry when git gave no commit
+# (skipped: no build; check mode on an unresolvable tip).
+- name: Image tags from the checked-out commits
+  ansible.builtin.set_fact:
+    appdocker_image_tags: >-
+      {{ appdocker_image_tags | default({})
+         | combine({item.item.1.name: item.after[:12]}) }}
+  loop: "{{ appdocker_git.results | selectattr('after', 'defined')
+            | selectattr('after') | list }}"
+  loop_control:
+    label: "{{ item.item.1.name }}"
+
+- name: Build images from the checkouts
+  community.docker.docker_image:
+    name: "{{ item.item.1.image }}"
+    tag: "{{ appdocker_image_tags[item.item.1.name] }}"
+    source: build
+    build:
+      path: "/home/{{ admin_user }}/{{ item.item.0.value.dir }}/src"
+    state: present
+  loop: "{{ appdocker_git.results | selectattr('after', 'defined')
+            | selectattr('after') | list }}"
+  loop_control:
+    label: "{{ item.item.1.image }}:{{ appdocker_image_tags[item.item.1.name] }}"
+
 - name: App containers
   community.docker.docker_container:
     name: "{{ item.name }}"
-    image: "{{ item.image }}"
+    image: >-
+      {{ item.image ~ ':' ~ appdocker_image_tags[item.name]
+         if item.build is defined and item.name in appdocker_image_tags | default({})
+         else item.image }}
     command: "{{ item.command | default(omit) }}"
     network_mode: "{{ item.network_mode | default(omit) }}"
     volumes: "{{ item.volumes | default(omit) }}"
