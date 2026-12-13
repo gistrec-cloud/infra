@@ -23,10 +23,10 @@
 # as <image>:<commit[:12]>, and the container run from that tag — a new
 # commit recreates the container, the same commit changes nothing. Containers
 # without build run item.image as is.
-# Check mode: git reports the remote tip (ls-remote) without cloning, the
-# build and container tasks only report "changed" for a new commit; if the
-# tip can't be resolved the build is skipped and the container is checked
-# against the untagged image name.
+# Check mode: git reports the remote tip (ls-remote) without cloning. With an
+# existing checkout the build and container tasks report "changed" for a new
+# commit; with no checkout yet (fresh host) both are skipped and reported,
+# since there is nothing to build from.
 - name: Select this host's docker workloads
   ansible.builtin.set_fact:
     appdocker_apps: >-
@@ -112,6 +112,21 @@
   loop_control:
     label: "{{ item.item.1.name }}"
 
+# Check mode on a host without the checkout: git only resolved the remote tip,
+# there is nothing to build from and the env file may be missing too. Those
+# containers are reported here and skipped below instead of failing the run.
+- name: Locally built containers with no checkout yet (check mode)
+  ansible.builtin.set_fact:
+    appdocker_unbuilt: >-
+      {{ (appdocker_git.results | selectattr('after', 'defined') | selectattr('after')
+          | selectattr('before', 'none') | map(attribute='item.1.name') | list)
+         if ansible_check_mode else [] }}
+
+- name: Report containers check mode cannot build
+  ansible.builtin.debug:
+    msg: "check mode: no checkout yet, build and container skipped for {{ appdocker_unbuilt | join(', ') }}"
+  when: appdocker_unbuilt | length > 0
+
 - name: Build images from the checkouts
   community.docker.docker_image:
     name: "{{ item.item.1.image }}"
@@ -124,6 +139,7 @@
             | selectattr('after') | list }}"
   loop_control:
     label: "{{ item.item.1.image }}:{{ appdocker_image_tags[item.item.1.name] }}"
+  when: item.item.1.name not in appdocker_unbuilt
 
 - name: App containers
   community.docker.docker_container:
@@ -145,6 +161,7 @@
   loop: "{{ appdocker_containers }}"
   loop_control:
     label: "{{ item.name }}"
+  when: item.name not in appdocker_unbuilt
   no_log: true
 
 - name: Compose projects
