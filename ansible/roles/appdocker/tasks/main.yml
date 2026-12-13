@@ -16,8 +16,10 @@
 #
 # Locally built images (no registry auth on the host): a container with
 # build: {repo: owner/name, version: main} gets its repo cloned into
-# ~/<app dir>/src as the admin user (its key has GitHub access; version
-# defaults to main, the tip is pulled on every run), the image built there
+# ~/appdocker-src/<container name> as the admin user (its key has GitHub
+# access; version defaults to main, the tip is pulled on every run) — per
+# container, and outside the app dir so apppm2's clone gate (skip an
+# existing dir) never sees a dir created here — the image built there
 # as <image>:<commit[:12]>, and the container run from that tag — a new
 # commit recreates the container, the same commit changes nothing. Containers
 # without build run item.image as is.
@@ -40,6 +42,23 @@
   ansible.builtin.set_fact:
     appdocker_containers: >-
       {{ appdocker_apps | map(attribute='value.docker.containers') | flatten }}
+
+# appdocker runs before apppm2: for an app with process: its env files are
+# restored (and its repo cloned) only later, so a container env_file there
+# would point at a missing file on a fresh host.
+- name: Containers with env_file only in docker-only apps
+  ansible.builtin.assert:
+    that: >-
+      item.value.process is not defined
+      or item.value.docker.containers | selectattr('env_file', 'defined') | list | length == 0
+    fail_msg: >-
+      {{ item.key }}: env_file containers are only supported in apps without
+      process: — appdocker runs before apppm2 restores env files and clones
+      the repo, so the env file would be missing when the container starts.
+    quiet: true
+  loop: "{{ appdocker_apps }}"
+  loop_control:
+    label: "{{ item.key }}"
 
 - name: Docker SDK for the ansible docker modules
   ansible.builtin.apt:
@@ -69,7 +88,7 @@
 - name: Clone the source of locally built images
   ansible.builtin.git:
     repo: "git@github.com:{{ item.1.build.repo }}.git"
-    dest: "/home/{{ admin_user }}/{{ item.0.value.dir }}/src"
+    dest: "/home/{{ admin_user }}/appdocker-src/{{ item.1.name }}"
     version: "{{ item.1.build.version | default('main') }}"
     update: true
     accept_newhostkey: true
@@ -99,7 +118,7 @@
     tag: "{{ appdocker_image_tags[item.item.1.name] }}"
     source: build
     build:
-      path: "/home/{{ admin_user }}/{{ item.item.0.value.dir }}/src"
+      path: "/home/{{ admin_user }}/appdocker-src/{{ item.item.1.name }}"
     state: present
   loop: "{{ appdocker_git.results | selectattr('after', 'defined')
             | selectattr('after') | list }}"

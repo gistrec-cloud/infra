@@ -50,11 +50,13 @@
 #   docker:                    # appdocker role — dependencies, started before apps
 #     containers: [{name, image, command, network_mode, volumes, env, restart_policy,
 #                   memory, cpus, published_ports, env_file, build}]
-#                              # env_file (абсолютный путь) — env-файлы app из 1P
+#                              # env_file (абсолютный путь) — env-файлы app из 1P;
+#                              # только в app без process: (appdocker идёт до apppm2)
 #                              # (как у env-only app) скачиваются до старта контейнера
 #                              # build: {repo: owner/name, version: main} — образ
-#                              # собирается на хосте: репо клонируется в <dir>/src
-#                              # (ключ admin-пользователя, tip version на каждом прогоне),
+#                              # собирается на хосте: репо клонируется в
+#                              # ~/appdocker-src/<name контейнера> (вне dir приложения;
+#                              # ключ admin-пользователя, tip version на каждом прогоне),
 #                              # образ <image>:<commit[:12]>, image — локальное имя
 #                              # без registry; новый коммит пересоздаёт контейнер
 #     compose: <dir>           # docker compose project dir (relative to home; "." = home)
