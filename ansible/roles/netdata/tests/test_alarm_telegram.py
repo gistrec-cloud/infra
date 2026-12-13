@@ -490,6 +490,89 @@ class Mute(Base):
         self.assertEqual(self.run_unmute(Fake(), self.alarm(), T0), (0, ""))
 
 
+class Hook:
+    """Подмена urlopen для хука разбора: журнал запросов, сбой по желанию."""
+
+    def __init__(self, fail=None):
+        self.reqs, self.fail = [], fail
+
+    def __call__(self, req, timeout=None):
+        self.reqs.append((req, timeout))
+        if self.fail:
+            raise self.fail
+        return io.BytesIO(b'{"ok": true}')
+
+
+class Triage(Base):
+    URL = "http://10.10.0.4:8090/netdata"
+    ON = {"TRIAGE_HOOK_URL": URL, "TRIAGE_HOOK_TOKEN": "secret"}
+    RAM = dict(name="ram_in_use", chart="system.ram", alarm_id="3", host="finland-01")
+
+    def run_hooked(self, fake, hook, status, when, conf=ON, **alarm):
+        with mock.patch.object(at.urllib.request, "urlopen", hook):
+            return self.run_alarm(fake, status, when, **conf, **alarm)
+
+    def test_critical_posts_with_owner_message(self):
+        fake, hook = Fake(), Hook()
+        code, _ = self.run_hooked(fake, hook, "CRITICAL", 1_700_000_000, **PM2_DOWN)
+        self.assertEqual(code, 0)
+        (req, timeout), = hook.reqs
+        self.assertEqual((req.full_url, req.get_method()), (self.URL, "POST"))
+        self.assertEqual(req.get_header("Authorization"), "Bearer secret")
+        self.assertEqual(req.get_header("Content-type"), "application/json")
+        self.assertLessEqual(timeout, 3)
+        body = json.loads(req.data)
+        self.assertEqual((body["message_id"], body["chat"]), (fake.sent[OWNER], OWNER))
+        for k in ("host", "alarm_id", "name", "chart", "summary", "info", "value_string"):
+            self.assertEqual(body[k], PM2_DOWN[k])
+        self.assertEqual((body["status"], body["when"]), ("CRITICAL", "1700000000"))
+
+    def test_only_new_messages_post(self):
+        fake, hook = Fake(), Hook()
+        for status, when in (("WARNING", 0), ("CRITICAL", 100), ("WARNING", 200), ("CLEAR", 300)):
+            self.run_hooked(fake, hook, status, 1_700_000_000 + when, **self.RAM)
+        # открытие и эскалация — новые сообщения; снижение и CLEAR правят эскалацию
+        posted = [json.loads(r.data) for r, _ in hook.reqs]
+        self.assertEqual([(b["status"], b["message_id"]) for b in posted], [("WARNING", 101), ("CRITICAL", 102)])
+        self.assertEqual([p["message_id"] for m, p in fake.calls if m == "editMessageText"], [102, 102])
+
+    def test_clear_without_episode_does_not_post(self):
+        fake, hook = Fake(), Hook()
+        self.run_hooked(fake, hook, "CLEAR", 1_700_000_000, **PM2_DOWN)
+        self.assertEqual(hook.reqs, [])
+
+    def test_unconfigured_is_off(self):
+        for i, conf in enumerate(({}, {"TRIAGE_HOOK_URL": self.URL}, {"TRIAGE_HOOK_TOKEN": "secret"})):
+            fake, hook = Fake(), Hook()
+            with self.subTest(conf=conf), mock.patch.object(at, "STATE_DIR", os.path.join(self.tmp.name, str(i))):
+                code, _ = self.run_hooked(fake, hook, "CRITICAL", 1_700_000_000, conf=conf, **PM2_DOWN)
+                self.assertEqual(code, 0)
+                self.assertEqual(hook.reqs, [])
+                self.assertEqual([m for m, _ in fake.to(OWNER)], ["sendMessage"])
+
+    def test_owner_telegram_down_does_not_post(self):
+        fake, hook = Fake(fail=[OWNER]), Hook()
+        code, _ = self.run_hooked(fake, hook, "CRITICAL", 1_700_000_000, **PM2_DOWN)
+        self.assertEqual(code, 1)
+        self.assertEqual(hook.reqs, [])
+
+    def test_hook_failure_changes_nothing(self):
+        failures = (TimeoutError("timed out"),
+                    at.urllib.error.HTTPError(self.URL, 500, "Internal Server Error", {}, io.BytesIO()),
+                    ConnectionRefusedError(111, "refused"))
+        for fail in failures:
+            fake, hook = Fake(), Hook(fail)
+            with self.subTest(fail=type(fail).__name__), \
+                    mock.patch.object(at, "STATE_DIR", os.path.join(self.tmp.name, type(fail).__name__)):
+                code, err = self.run_hooked(fake, hook, "CRITICAL", 1_700_000_000, **PM2_DOWN)
+                self.assertEqual(code, 0)
+                self.assertEqual(len(hook.reqs), 1, "без повторов")
+                self.assertEqual([m for m, _ in fake.to(OWNER)], ["sendMessage"])
+                self.assertEqual([m for m, _ in fake.to(PROJECT)], ["sendMessage"])
+                self.assertIn("alarm-telegram: triage:", err)
+                self.assertNotIn("secret", err)
+
+
 class Routing(unittest.TestCase):
     routes = ROUTES["routes"] + [{"name": "val", "chats": ["-1"], "pm2": [], "prefix": "val"}]
 

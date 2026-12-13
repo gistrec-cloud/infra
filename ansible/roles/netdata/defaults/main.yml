@@ -32,6 +32,14 @@ netdata_pm2_apps: []
 netdata_telegram_bot_token: ""
 netdata_telegram_chat_id: ""
 
+# Разбор алертов в incident-triage (finland-01): URL хука, только у парента в
+# host_vars (http://<wg-IP finland-01>:8090/netdata). Пусто = выключено, 1Password
+# не трогается. Токен по умолчанию берётся из env-файла самого сервиса — ключ
+# TRIAGE_HOOK_TOKEN документа «dotenv incident-triage» (vault «Gistrec Cloud»):
+# одна ротация на обе стороны. Непустое значение здесь перекрывает 1Password.
+netdata_triage_hook_url: ""
+netdata_triage_hook_token: ""
+
 # Pushover escalation (replaced the Twilio SMS path 2026-07-19). Empty token =
 # the template renders telegram-only. netdata_pushover_roles maps alarm `to:`
 # roles to Pushover user keys — ONLY those roles page the phone (the default

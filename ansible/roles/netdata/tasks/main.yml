@@ -375,8 +375,30 @@
     mode: "0755"
   when: netdata_telegram_bot_token | length > 0 and netdata_telegram_chat_id | length > 0
 
+# Токен хука разбора — из того же 1P-документа, что раскладывается в .env
+# сервиса на finland-01: один `op` за прогон. Ключа в документе нет — ошибка,
+# а не тихо выключенный хук.
+- name: Triage hook token from 1Password (dotenv incident-triage)
+  vars:
+    netdata_triage_env: >-
+      {{ lookup('ansible.builtin.pipe', 'op document get "dotenv incident-triage" --vault "Gistrec Cloud"') }}
+  ansible.builtin.set_fact:
+    netdata_triage_hook_token: >-
+      {{ netdata_triage_env
+         | regex_search('^TRIAGE_HOOK_TOKEN=["\']?([^"\'\\s]+)', '\\1', multiline=True)
+         | default([''], true) | first }}
+  no_log: true
+  when: netdata_triage_hook_url | length > 0 and netdata_triage_hook_token | length == 0
+
+- name: Refuse a triage hook without a token
+  ansible.builtin.assert:
+    that: netdata_triage_hook_token | length > 0
+    fail_msg: TRIAGE_HOOK_TOKEN is missing from the 1Password document "dotenv incident-triage"
+    quiet: true
+  when: netdata_triage_hook_url | length > 0
+
 # alarm-notify.sh re-reads this file on every notification — no restart needed.
-# no_log: the rendered file carries the Telegram token and Pushover keys.
+# no_log: the rendered file carries the Telegram, Pushover and triage hook tokens.
 - name: Send health alerts (Telegram + Pushover escalation)
   ansible.builtin.template:
     src: health_alarm_notify.conf.j2
