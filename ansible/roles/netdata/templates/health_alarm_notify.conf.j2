@@ -24,9 +24,15 @@
 # аргумент 13 alarm-notify.sh), по файлу health.d — как страница статуса.
 SEND_TELEGRAM="NO"
 TELEGRAM_BOT_TOKEN="{{ netdata_telegram_bot_token }}"
+# Разбор алертов (incident-triage на finland-01, только у парента): новое
+# сообщение о WARNING/CRITICAL alarm-telegram дублирует POST-ом сюда по wg.
+# Пусто — выключено.
+TRIAGE_HOOK_URL="{{ netdata_triage_hook_url }}"
+TRIAGE_HOOK_TOKEN="{{ netdata_triage_hook_token if netdata_triage_hook_url | length > 0 else '' }}"
 SEND_CUSTOM="YES"
 custom_sender() {
   TELEGRAM_BOT_TOKEN="${TELEGRAM_BOT_TOKEN}" TELEGRAM_API_URL="${TELEGRAM_API_URL}" \
+    TRIAGE_HOOK_URL="${TRIAGE_HOOK_URL}" TRIAGE_HOOK_TOKEN="${TRIAGE_HOOK_TOKEN}" \
     NETDATA_CACHE_DIR="${NETDATA_CACHE_DIR}" host="${host}" status="${status}" \
     alarm_id="${alarm_id}" when="${when}" name="${name}" summary="${summary}" \
     chart="${chart}" src="${src}" info="${info}" value_string="${value_string}" units="${units}" \

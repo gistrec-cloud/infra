@@ -127,6 +127,28 @@ finland-01 или едет по wg, поднимается разом при ф�
 Тесты скриптов: `python3 -m unittest discover -s ansible/roles/netdata/tests -v`
 (без сети; в CI — джоба `python tests`).
 
+## Разбор алертов (incident-triage)
+
+На паренте `netdata_triage_hook_url` (host_vars) включает хук: когда
+`alarm-telegram` отправляет владельцу новое сообщение о WARNING/CRITICAL
+(открытие эпизода или эскалация до CRITICAL), он ещё делает POST по wg в
+incident-triage на finland-01 с полями аларма, `message_id` и чатом этого
+сообщения — вердикт приходит ответом на алерт.
+
+- Один запрос, таймаут 3 с, без повторов. Сбой пишется в журнал alarm-notify
+  и не влияет ни на Telegram, ни на код возврата.
+- Не шлётся: CLEAR/REMOVED, правка уже открытого эпизода (снижение до
+  WARNING), досылка после заглушки, уборка.
+- Токен — ключ `TRIAGE_HOOK_TOKEN` из 1P-документа «dotenv incident-triage»
+  (vault «Gistrec Cloud»), того же `.env`, что получает сервис. Как env-файлы
+  apppm2, только восстановление: из 1Password он берётся, лишь когда на хосте
+  нет `/etc/netdata/triage-hook-token` (0640 root:netdata), остальные прогоны
+  читают файл без Touch ID. После ротации:
+  `-e netdata_triage_hook_refresh=true`. Роль кладёт токен в
+  `health_alarm_notify.conf`; нет ключа — роль падает.
+- Сервис читает API парента (`:19999`) по wg: правило `firewall_allow_tcp`
+  с wg-IP finland-01 уже есть — оно же для стрима.
+
 ## Заглушка на время работ
 
 `scripts/mute-alerts.sh 20m "ребут finland-01"` кладёт на все узлы

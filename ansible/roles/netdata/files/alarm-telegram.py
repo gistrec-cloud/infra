@@ -31,7 +31,13 @@ netdata 2.12 при смене метки хоста (_is_parent — отвал�
 health_alarm_notify.conf выключает отправку, и сюда уведомления не доходят;
 netdata при этом считает их отправленными и сама не повторит. Поэтому та же
 уборка после срока открывает эпизоды по всему, что горит без сообщения, и
-только потом снимает файл."""
+только потом снимает файл.
+
+Разбор (TRIAGE_HOOK_URL + TRIAGE_HOOK_TOKEN, только у парента). Новое сообщение
+владельцу о WARNING/CRITICAL уходит ещё и POST-ом в incident-triage на
+finland-01 с message_id и чатом: вердикт придёт ответом на алерт. Один запрос
+на 3 с без повторов; сбой — строка в журнале, Telegram и код возврата он не
+трогает. Досылка после заглушки и уборка его не шлют: это не новые события."""
 import fcntl
 import html
 import json
@@ -61,6 +67,7 @@ HEAD = {"CRITICAL": "🔴 Критично", "WARNING": "⚠️ Внимание
 QUIET_UNITS = {"status", "boolean"}
 NETDATA_API = os.environ.get("NETDATA_API", "http://127.0.0.1:19999")
 NOTIFY_CONF = "/etc/netdata/health_alarm_notify.conf"
+TRIAGE_FIELDS = ("host", "alarm_id", "name", "chart", "status", "summary", "info", "value_string", "when")
 # Уборка ждёт дольше штатного пути (delay down + очередь alarm-notify + наши
 # повторы), иначе опоздавший CLEAR не найдёт эпизода и пришлёт второе «решено».
 SWEEP_GRACE = 180
@@ -166,7 +173,8 @@ def project_view(route):
 
 def notify(chat, status, now, view=render_owner, quiet_clear=True):
     """quiet_clear: CLEAR без открытого эпизода всё равно сообщить (тихо).
-    Чату проекта такое не шлём — «восстановлено» без начала его только путает."""
+    Чату проекта такое не шлём — «восстановлено» без начала его только путает.
+    Возвращает message_id, если ушло новое сообщение о WARNING/CRITICAL, иначе None."""
     key = f"{chat}_{env('host', '')}_{env('alarm_id', '')}".replace("/", "_")
     path = os.path.join(STATE_DIR, key)
     with open(os.path.join(STATE_DIR, ".lock"), "w") as lock:
@@ -206,7 +214,7 @@ def notify(chat, status, now, view=render_owner, quiet_clear=True):
             with open(path + ".tmp", "w") as f:
                 json.dump(ep, f)
             os.replace(path + ".tmp", path)
-            return
+            return ep["message_id"] if raise_new else None
 
         # CLEAR / REMOVED закрывают эпизод. Без записи (уведомление о начале
         # не ушло или state потерян) — отдельное тихое сообщение, как раньше.
@@ -225,6 +233,22 @@ def notify(chat, status, now, view=render_owner, quiet_clear=True):
             os.remove(path)
         except FileNotFoundError:
             pass
+
+
+def triage(chat, message_id):
+    """POST аларма в incident-triage. Без URL или токена выключено (дети, старый деплой)."""
+    url, token = env("TRIAGE_HOOK_URL"), env("TRIAGE_HOOK_TOKEN")
+    if not url or not token:
+        return
+    body = {k: env(k, "") for k in TRIAGE_FIELDS}
+    body.update(message_id=message_id, chat=chat)
+    req = urllib.request.Request(url, json.dumps(body).encode(), method="POST", headers={
+        "Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=3):
+            pass
+    except Exception as e:  # noqa: BLE001 — разбор необязателен, алерт уже ушёл
+        print(f"alarm-telegram: triage: {e}", file=sys.stderr)
 
 
 def project_chats(owner):
@@ -413,9 +437,12 @@ def main():
     os.makedirs(STATE_DIR, exist_ok=True)
     owner = sys.argv[1:]
     failed = 0
+    raised_in = None  # (чат, message_id) первого нового сообщения владельцу — ему ответит разбор
     for chat in owner:
         try:
-            notify(chat, status, now)
+            message_id = notify(chat, status, now)
+            if message_id and not raised_in:
+                raised_in = (chat, message_id)
         except Exception as e:  # noqa: BLE001 — один чат не должен ронять остальные
             print(f"alarm-telegram: {chat}: {e}", file=sys.stderr)
             failed += 1
@@ -432,6 +459,10 @@ def main():
                 notify(chat, status, now, view=project_view(route), quiet_clear=False)
             except Exception as e:  # noqa: BLE001
                 print(f"alarm-telegram: {route['name']} {chat}: {e}", file=sys.stderr)
+    # Последним: недоступный разбор не задерживает чаты проектов. Только новое
+    # сообщение — правка того же эпизода (снижение до WARNING) разбора не просит.
+    if raised_in:
+        triage(*raised_in)
     # Код возврата — про чаты владельца: их провал должен быть виден.
     sys.exit(1 if failed == len(owner) else 0)
 
