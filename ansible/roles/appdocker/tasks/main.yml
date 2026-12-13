@@ -1,18 +1,64 @@
 ---
 # Docker containers and compose projects the apps depend on (tg-bot-api,
-# vkadstool, ...). Runs BEFORE apppm2/appstatic in site.yml — dependencies
-# (docker, mysql) come up first.
+# vkadstool, ...) and container-run apps themselves (incident-triage). Runs
+# BEFORE apppm2/appstatic in site.yml — dependencies (docker, mysql) come up
+# first.
+#
+# Optional container fields (absent = docker default, the module arg is
+# omitted): memory ("256m"), cpus (0.5), published_ports
+# (["10.10.0.4:8090:8090"]), env_file (absolute host path).
+#
+# Env from 1Password is opt-in: only apps with at least one container that
+# sets env_file get their env files pulled — via apppm2's envonly.yml, i.e.
+# the same `dotenv <env_item|key>` documents, dir and restore-only gate
+# (-e apppm2_env_refresh=true forces the pull). Containers without env_file
+# never touch 1Password.
+#
+# Locally built images (no registry auth on the host): a container with
+# build: {repo: owner/name, version: main} gets its repo cloned into
+# ~/appdocker-src/<container name> as the admin user (its key has GitHub
+# access; version defaults to main, the tip is pulled on every run) — per
+# container, and outside the app dir so apppm2's clone gate (skip an
+# existing dir) never sees a dir created here — the image built there
+# as <image>:<commit[:12]>, and the container run from that tag — a new
+# commit recreates the container, the same commit changes nothing. Containers
+# without build run item.image as is.
+# Check mode: git reports the remote tip (ls-remote) without cloning, the
+# build and container tasks only report "changed" for a new commit; if the
+# tip can't be resolved the build is skipped and the container is checked
+# against the untagged image name.
 - name: Select this host's docker workloads
   ansible.builtin.set_fact:
-    appdocker_containers: >-
+    appdocker_apps: >-
       {{ apps | default({}) | dict2items
          | selectattr('value.host', 'equalto', inventory_hostname)
-         | selectattr('value.docker.containers', 'defined')
-         | map(attribute='value.docker.containers') | flatten }}
+         | selectattr('value.docker.containers', 'defined') | list }}
     appdocker_compose: >-
       {{ apps | default({}) | dict2items
          | selectattr('value.host', 'equalto', inventory_hostname)
          | selectattr('value.docker.compose', 'defined') | list }}
+
+- name: Flatten this host's containers
+  ansible.builtin.set_fact:
+    appdocker_containers: >-
+      {{ appdocker_apps | map(attribute='value.docker.containers') | flatten }}
+
+# appdocker runs before apppm2: for an app with process: its env files are
+# restored (and its repo cloned) only later, so a container env_file there
+# would point at a missing file on a fresh host.
+- name: Containers with env_file only in docker-only apps
+  ansible.builtin.assert:
+    that: >-
+      item.value.process is not defined
+      or item.value.docker.containers | selectattr('env_file', 'defined') | list | length == 0
+    fail_msg: >-
+      {{ item.key }}: env_file containers are only supported in apps without
+      process: — appdocker runs before apppm2 restores env files and clones
+      the repo, so the env file would be missing when the container starts.
+    quiet: true
+  loop: "{{ appdocker_apps }}"
+  loop_control:
+    label: "{{ item.key }}"
 
 - name: Docker SDK for the ansible docker modules
   ansible.builtin.apt:
@@ -20,14 +66,80 @@
     state: present
   when: appdocker_containers | length > 0
 
+# Before the containers: docker reads env_file at create time, a missing
+# file fails the start. Docker-only apps (no process:) only: for a clone app
+# envonly.yml would create its dir before apppm2 clones, and the clone gate
+# skips an existing dir.
+- name: Env files from 1Password for env_file containers
+  ansible.builtin.include_role:
+    name: apppm2
+    tasks_from: envonly.yml
+  vars:
+    apppm2_app: "{{ appdocker_app }}"
+  loop: "{{ appdocker_apps }}"
+  loop_control:
+    loop_var: appdocker_app
+    label: "{{ appdocker_app.key }}"
+  when: >-
+    appdocker_app.value.process is not defined
+    and appdocker_app.value.docker.containers
+    | selectattr('env_file', 'defined') | list | length > 0
+
+- name: Clone the source of locally built images
+  ansible.builtin.git:
+    repo: "git@github.com:{{ item.1.build.repo }}.git"
+    dest: "/home/{{ admin_user }}/appdocker-src/{{ item.1.name }}"
+    version: "{{ item.1.build.version | default('main') }}"
+    update: true
+    accept_newhostkey: true
+  become: true
+  become_user: "{{ admin_user }}"
+  register: appdocker_git
+  loop: "{{ appdocker_apps | subelements('value.docker.containers') }}"
+  loop_control:
+    label: "{{ item.1.name }}"
+  when: item.1.build is defined
+
+# name -> commit[:12] of the checkout; no entry when git gave no commit
+# (skipped: no build; check mode on an unresolvable tip).
+- name: Image tags from the checked-out commits
+  ansible.builtin.set_fact:
+    appdocker_image_tags: >-
+      {{ appdocker_image_tags | default({})
+         | combine({item.item.1.name: item.after[:12]}) }}
+  loop: "{{ appdocker_git.results | selectattr('after', 'defined')
+            | selectattr('after') | list }}"
+  loop_control:
+    label: "{{ item.item.1.name }}"
+
+- name: Build images from the checkouts
+  community.docker.docker_image:
+    name: "{{ item.item.1.image }}"
+    tag: "{{ appdocker_image_tags[item.item.1.name] }}"
+    source: build
+    build:
+      path: "/home/{{ admin_user }}/appdocker-src/{{ item.item.1.name }}"
+    state: present
+  loop: "{{ appdocker_git.results | selectattr('after', 'defined')
+            | selectattr('after') | list }}"
+  loop_control:
+    label: "{{ item.item.1.image }}:{{ appdocker_image_tags[item.item.1.name] }}"
+
 - name: App containers
   community.docker.docker_container:
     name: "{{ item.name }}"
-    image: "{{ item.image }}"
+    image: >-
+      {{ item.image ~ ':' ~ appdocker_image_tags[item.name]
+         if item.build is defined and item.name in appdocker_image_tags | default({})
+         else item.image }}
     command: "{{ item.command | default(omit) }}"
     network_mode: "{{ item.network_mode | default(omit) }}"
     volumes: "{{ item.volumes | default(omit) }}"
     env: "{{ item.env | default(omit) }}"
+    env_file: "{{ item.env_file | default(omit) }}"
+    published_ports: "{{ item.published_ports | default(omit) }}"
+    memory: "{{ item.memory | default(omit) }}"
+    cpus: "{{ item.cpus | default(omit) }}"
     restart_policy: "{{ item.restart_policy | default('unless-stopped') }}"
     state: started
   loop: "{{ appdocker_containers }}"
