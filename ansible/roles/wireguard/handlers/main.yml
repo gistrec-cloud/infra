@@ -25,3 +25,7 @@
     executable: /bin/bash
   # Handlers only run when notified — the sync IS the change.
   changed_when: true
+
+- name: Reload systemd for the docker drop-in
+  ansible.builtin.systemd:
+    daemon_reload: true
