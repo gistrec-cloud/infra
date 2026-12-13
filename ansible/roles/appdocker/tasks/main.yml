@@ -36,7 +36,9 @@
   when: appdocker_containers | length > 0
 
 # Before the containers: docker reads env_file at create time, a missing
-# file fails the start.
+# file fails the start. Docker-only apps (no process:) only: for a clone app
+# envonly.yml would create its dir before apppm2 clones, and the clone gate
+# skips an existing dir.
 - name: Env files from 1Password for env_file containers
   ansible.builtin.include_role:
     name: apppm2
@@ -48,7 +50,8 @@
     loop_var: appdocker_app
     label: "{{ appdocker_app.key }}"
   when: >-
-    appdocker_app.value.docker.containers
+    appdocker_app.value.process is not defined
+    and appdocker_app.value.docker.containers
     | selectattr('env_file', 'defined') | list | length > 0
 
 - name: App containers
