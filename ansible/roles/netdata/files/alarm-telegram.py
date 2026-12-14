@@ -33,11 +33,31 @@ netdata при этом считает их отправленными и сам
 уборка после срока открывает эпизоды по всему, что горит без сообщения, и
 только потом снимает файл.
 
-Разбор (TRIAGE_HOOK_URL + TRIAGE_HOOK_TOKEN, только у парента). Новое сообщение
-владельцу о WARNING/CRITICAL уходит ещё и POST-ом в incident-triage на
-finland-01 с message_id и чатом: вердикт придёт ответом на алерт. Один запрос
-на 3 с без повторов; сбой — строка в журнале, Telegram и код возврата он не
-трогает. Досылка после заглушки и уборка его не шлют: это не новые события."""
+Разбор (TRIAGE_HOOK_URL + TRIAGE_HOOK_TOKEN, только у парента). WARNING/CRITICAL,
+который открыл бы новый эпизод владельца, сначала придерживается: ни владельцу,
+ни в чаты проектов ничего не уходит, в $STATE_DIR/.held/<host>_<alarm_id>
+ложится снимок окружения и чаты из argv, в incident-triage — POST /netdata/hold
+со сроком: CRITICAL ждёт до 3 минут, WARNING до 15. Пока придержан, эскалация
+до CRITICAL сокращает срок до now+3 мин и повторяет POST, снижение до WARNING
+только обновляет снимок, CLEAR/REMOVED удаляет запись — всплеск проглочен.
+События уже открытого эпизода идут обычным путём.
+
+Отпускает --release (alarm-telegram-release.timer, раз в 30 с): аларм в API
+netdata уже CLEAR — не слать (работает и без разбора); GET /netdata/decision
+говорит suppress — не слать, send — отправить сразу; wait, 404 (разбор
+перезапускался — POST hold повторяется) или сбой — отправить, когда срок
+вышел. Отправка — ровно то, что сделал бы main() на это событие, со временем
+начала из исходного when, затем обычный POST /netdata с message_id и чатом:
+вердикт придёт ответом на алерт. Сбой Telegram оставляет запись до следующего
+прогона. Не отправленное запись помнит («suppressed»), пока не придёт CLEAR
+или аларм не будет CLEAR в API дольше SWEEP_GRACE: иначе опоздавший CLEAR
+прислал бы «решено» без начала, а повтор того же статуса — алерт. CRITICAL
+после подавленного WARNING разбирается заново. Пока действует заглушка,
+придержанное не отправляется, а досылка после неё его пропускает.
+
+Запросы к разбору — на 3 с без повторов; сбой — строка в журнале, Telegram и
+код возврата он не трогает. Досылка после заглушки и уборка его не шлют: это не
+новые события. Без хука события не придерживаются, всё как раньше."""
 import fcntl
 import html
 import json
@@ -48,6 +68,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -71,8 +92,38 @@ TRIAGE_FIELDS = ("host", "alarm_id", "name", "chart", "status", "summary", "info
 # Уборка ждёт дольше штатного пути (delay down + очередь alarm-notify + наши
 # повторы), иначе опоздавший CLEAR не найдёт эпизода и пришлёт второе «решено».
 SWEEP_GRACE = 180
+# Сколько разбор может держать новый алерт (с), по статусу.
+HOLD = {"CRITICAL": 180, "WARNING": 900}
+# Окружение alarm-notify.sh, которым пользуются notify(), тексты и маршруты, — снимок придержанного.
+ALARM_VARS = ("host", "status", "alarm_id", "when", "name", "chart", "summary", "info", "src", "units",
+              "value_string", "old_value_string", "non_clear_duration", "goto_url")
 
 env = os.environ.get
+_lock_depth = 0
+
+
+@contextmanager
+def locked():
+    """flock на STATE_DIR/.lock; вложенный вызов того же процесса его не берёт заново."""
+    global _lock_depth
+    if _lock_depth:
+        _lock_depth += 1
+        try:
+            yield
+        finally:
+            _lock_depth -= 1
+        return
+    with open(os.path.join(STATE_DIR, ".lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        _lock_depth = 1
+        try:
+            yield
+        finally:
+            _lock_depth = 0
+
+
+def episode_path(chat, host, alarm_id):
+    return os.path.join(STATE_DIR, f"{chat}_{host}_{alarm_id}".replace("/", "_"))
 
 
 def api(method, **params):
@@ -175,11 +226,9 @@ def notify(chat, status, now, view=render_owner, quiet_clear=True):
     """quiet_clear: CLEAR без открытого эпизода всё равно сообщить (тихо).
     Чату проекта такое не шлём — «восстановлено» без начала его только путает.
     Возвращает message_id, если ушло новое сообщение о WARNING/CRITICAL, иначе None."""
-    key = f"{chat}_{env('host', '')}_{env('alarm_id', '')}".replace("/", "_")
-    path = os.path.join(STATE_DIR, key)
-    with open(os.path.join(STATE_DIR, ".lock"), "w") as lock:
-        # Переходы одного алерта могут прийти почти разом — по одному.
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    path = episode_path(chat, env("host", ""), env("alarm_id", ""))
+    # Переходы одного алерта могут прийти почти разом — по одному.
+    with locked():
         try:
             with open(path) as f:
                 ep = json.load(f)
@@ -235,20 +284,207 @@ def notify(chat, status, now, view=render_owner, quiet_clear=True):
             pass
 
 
+def hooked():
+    """Разбор включён: URL и токен (только парент)."""
+    return bool(env("TRIAGE_HOOK_URL") and env("TRIAGE_HOOK_TOKEN"))
+
+
+def triage_call(suffix="", body=None, query=None):
+    """Запрос к incident-triage: POST с JSON-телом или GET. 3 с, без повторов; тело ответа."""
+    url = env("TRIAGE_HOOK_URL", "").rstrip("/") + suffix
+    if query:
+        url += "?" + urllib.parse.urlencode(query)
+    headers = {"Authorization": f"Bearer {env('TRIAGE_HOOK_TOKEN')}"}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data, method="GET" if data is None else "POST", headers=headers)
+    with urllib.request.urlopen(req, timeout=3) as r:
+        return r.read()
+
+
 def triage(chat, message_id):
     """POST аларма в incident-triage. Без URL или токена выключено (дети, старый деплой)."""
-    url, token = env("TRIAGE_HOOK_URL"), env("TRIAGE_HOOK_TOKEN")
-    if not url or not token:
+    if not hooked():
         return
     body = {k: env(k, "") for k in TRIAGE_FIELDS}
     body.update(message_id=message_id, chat=chat)
-    req = urllib.request.Request(url, json.dumps(body).encode(), method="POST", headers={
-        "Authorization": f"Bearer {token}", "Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=3):
-            pass
+        triage_call(body=body)
     except Exception as e:  # noqa: BLE001 — разбор необязателен, алерт уже ушёл
         print(f"alarm-telegram: triage: {e}", file=sys.stderr)
+
+
+def held_path(host, alarm_id):
+    # В .held: уборка пропускает всё с точкой, её разбор ключей запись не видит.
+    return os.path.join(STATE_DIR, ".held", f"{host}_{alarm_id}".replace("/", "_"))
+
+
+def read_held(path):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def write_held(path, rec):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "w") as f:
+        json.dump(rec, f)
+    os.replace(path + ".tmp", path)
+
+
+def post_hold(rec):
+    """POST /netdata/hold: разбор узнаёт об алерте и сроке. Сбой — срок отпустит и без него."""
+    body = {k: rec["env"].get(k, "") for k in TRIAGE_FIELDS}
+    body.update(when=str(rec["start"]), deadline=rec["deadline"])
+    try:
+        triage_call("/hold", body)
+    except Exception as e:  # noqa: BLE001
+        print(f"alarm-telegram: hold: {e}", file=sys.stderr)
+
+
+def hold(owner, status, wall):
+    """Придержать событие до решения разбора. True — Telegram сейчас не трогать."""
+    host, alarm_id = env("host", ""), env("alarm_id", "")
+    path, name = held_path(host, alarm_id), f"{env('name', '')} on {host}"
+    post = False
+    with locked():
+        rec = read_held(path)
+        closed = status not in HOLD
+        if rec and rec.get("cleared") and not closed:
+            os.remove(path)  # подавлен, потому что погас; снова горит — это новый эпизод
+            rec = None
+        if rec and rec.get("suppressed"):
+            if closed:
+                os.remove(path)
+                print(f"alarm-telegram: hold: {name}: {status} after suppressed, not sent", file=sys.stderr)
+                return True
+            if status != "CRITICAL" or rec["suppressed"] == "CRITICAL":
+                print(f"alarm-telegram: hold: {name}: {status} suppressed by triage", file=sys.stderr)
+                return True
+            os.remove(path)  # эскалация после подавленного WARNING — разбор заново
+            rec = None
+        if rec is None:
+            if closed or not hooked() or any(os.path.exists(episode_path(c, host, alarm_id)) for c in owner):
+                return False
+            rec = {"start": int(env("when") or wall), "held_since": wall, "deadline": wall + HOLD[status]}
+            post = True
+        elif closed:
+            os.remove(path)
+            print(f"alarm-telegram: hold: {name}: {status} during hold, not sent", file=sys.stderr)
+            return True
+        elif status == "CRITICAL" and rec["env"]["status"] != "CRITICAL":
+            rec["deadline"] = min(rec["deadline"], wall + HOLD["CRITICAL"])
+            post = True
+        rec.update(env={k: env(k, "") for k in ALARM_VARS}, owner=owner)
+        write_held(path, rec)
+    if post:
+        post_hold(rec)
+    return True
+
+
+def verdict(rec):
+    """Решение разбора: wait/send/suppress, "unknown" — разбор не знает этого
+    эпизода в этом статусе (не дошёл POST hold, разбор перезапускался), None — сбой.
+    when и status в запросе: решение по прошлому эпизоду или по WARNING до
+    эскалации к придержанному CRITICAL не относится."""
+    ev = rec["env"]
+    host, alarm_id = ev["host"], ev["alarm_id"]
+    query = {"host": host, "alarm_id": alarm_id, "when": str(rec["start"]), "status": ev["status"]}
+    try:
+        return json.loads(triage_call("/decision", query=query))["decision"]
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return "unknown"
+        err = e
+    except Exception as e:  # noqa: BLE001 — разбор недоступен: отпустит срок
+        err = e
+    print(f"alarm-telegram: release: decision {host} {alarm_id}: {err}", file=sys.stderr)
+    return None
+
+
+def suppress(path, rec, why, now, cleared=False):
+    """Не слать придержанное, но помнить: его CLEAR и повторы тоже молчат.
+    cleared — подавлен, потому что аларм погас: новый подъём уже не повтор, а новый эпизод."""
+    with locked():
+        if read_held(path) != rec:  # пришло новое событие — решит следующий прогон
+            return
+        write_held(path, {"suppressed": rec["env"]["status"], "cleared": cleared, "since": now, "env": rec["env"]})
+    print(f"alarm-telegram: release: {rec['env']['name']} on {rec['env']['host']}: {why}, not sent", file=sys.stderr)
+
+
+def release_one(path, rec, now):
+    """Отправить придержанное как main(). False — Telegram недоступен, запись остаётся."""
+    with locked():
+        if read_held(path) != rec:
+            return True
+        os.environ.update(rec["env"], when=str(rec["start"]))
+        failed, raised_in = deliver(rec["owner"], rec["env"]["status"], now)
+        if rec["owner"] and failed == len(rec["owner"]):
+            return False
+        os.remove(path)
+    print(f"alarm-telegram: release: sent {rec['env']['name']} on {rec['env']['host']}", file=sys.stderr)
+    if raised_in:
+        triage(*raised_in)
+    return True
+
+
+def release(now=None):
+    """Отпустить или снять придержанные события. Возвращает число неотправленных из-за сбоя."""
+    now = now or int(time.time())
+    held_dir = os.path.join(STATE_DIR, ".held")
+    try:
+        keys = sorted(k for k in os.listdir(held_dir) if not k.endswith(".tmp"))
+    except FileNotFoundError:
+        return 0
+    m = alarmroutes.mute() if alarmroutes else None
+    muted = bool(m) and now < m[0]
+    by_host = {}
+    for key in keys:
+        path = os.path.join(held_dir, key)
+        rec = read_held(path)
+        if not rec:
+            continue
+        host, alarm_id = rec["env"]["host"], rec["env"]["alarm_id"]
+        if host not in by_host:
+            try:
+                by_host[host] = host_alarms(host)
+            except (OSError, ValueError, KeyError) as e:
+                print(f"alarm-telegram: release: {host}: {e}", file=sys.stderr)
+                by_host[host] = None
+        alarms = by_host[host]
+        a = alarms.get(alarm_id) if alarms is not None else None
+        clear = bool(a) and a.get("status") == "CLEAR"
+        if rec.get("suppressed"):
+            # CLEAR от alarm-notify не пришёл (как у уборки) — забыть, когда опоздать ему уже некуда.
+            late = clear and now - max(int(a.get("last_status_change") or 0),
+                                       int(a.get("delay_up_to_timestamp") or 0)) >= SWEEP_GRACE
+            # Погасший и снова горящий — новый эпизод: запись не должна его глушить
+            # (во время заглушки его подъём hold() не увидит, досылка — увидит).
+            again = bool(rec.get("cleared")) and bool(a) and a.get("status") in HOLD
+            if alarms is not None and (a is None or late or again):
+                with locked():
+                    if read_held(path) == rec:
+                        os.remove(path)
+            continue
+        if clear:
+            suppress(path, rec, "CLEAR in netdata", now, cleared=True)
+            continue
+        decision = verdict(rec) if hooked() else None
+        if decision == "suppress":
+            suppress(path, rec, "suppressed by triage", now)
+            continue
+        if decision == "unknown":
+            post_hold(rec)
+        if muted or (decision != "send" and now < rec["deadline"]):
+            continue
+        if not release_one(path, rec, now):
+            print(f"alarm-telegram: release: {key}: telegram down", file=sys.stderr)
+            return 1
+    return 0
 
 
 def project_chats(owner):
@@ -276,7 +512,7 @@ def conf_env():
         return
     with open(env("NOTIFY_CONF", NOTIFY_CONF)) as f:
         conf = f.read()
-    for var in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_API_URL"):
+    for var in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_API_URL", "TRIAGE_HOOK_URL", "TRIAGE_HOOK_TOKEN"):
         m = re.search(rf'^{var}="([^"]+)"', conf, re.M)
         if m:
             os.environ[var] = m.group(1)
@@ -306,7 +542,7 @@ def recipients(conf, roles):
 def raised(chat, host, alarm_id, status):
     """Эпизод уже открыт и не ниже status — досылать нечего."""
     try:
-        with open(os.path.join(STATE_DIR, f"{chat}_{host}_{alarm_id}".replace("/", "_"))) as f:
+        with open(episode_path(chat, host, alarm_id)) as f:
             ep = json.load(f)
     except (OSError, ValueError):
         return False
@@ -334,6 +570,20 @@ def catch_up(now):
             status = a.get("status")
             if status not in ("CRITICAL", "WARNING") or a.get("silenced") or a.get("recipient") == "silent":
                 continue
+            # Придержанное отпустит (или подавит) --release, решение за разбором.
+            # Кроме того, чего hold() не видел, потому что во время заглушки
+            # alarm-notify молчал: CRITICAL поверх придержанного или подавленного
+            # WARNING и новый подъём после подавленного «погас». Без досылки они
+            # молчали бы до CLEAR или ушли бы устаревшим WARNING.
+            hpath = held_path(host, alarm_id)
+            rec = read_held(hpath)
+            if rec is not None:
+                snap = rec.get("suppressed") or rec["env"]["status"]
+                if not (rec.get("cleared") or (status == "CRITICAL" and snap != "CRITICAL")):
+                    continue
+                with locked():
+                    if read_held(hpath) == rec:
+                        os.remove(hpath)
             owner = [c for c, crit in recipients(conf, a.get("recipient") or "").items() if status == "CRITICAL" or not crit]
             targets = [(c, render_owner) for c in owner]
             route = route_of(routes, a) if status == "CRITICAL" else None
@@ -427,15 +677,8 @@ def route_of(routes, a):
     return route if route and alarmroutes.is_simple(route, a.get("name") or "") else None
 
 
-def main():
-    if sys.argv[1:] == ["--sweep"]:
-        conf_env()
-        late = unmute()
-        sys.exit(1 if sweep() or late else 0)
-    status = env("status", "")
-    now = int(env("when") or time.time())
-    os.makedirs(STATE_DIR, exist_ok=True)
-    owner = sys.argv[1:]
+def deliver(owner, status, now):
+    """Событие в чаты владельца и проекта. Возвращает (сбоев у владельца, (чат, message_id) | None)."""
     failed = 0
     raised_in = None  # (чат, message_id) первого нового сообщения владельцу — ему ответит разбор
     for chat in owner:
@@ -459,6 +702,24 @@ def main():
                 notify(chat, status, now, view=project_view(route), quiet_clear=False)
             except Exception as e:  # noqa: BLE001
                 print(f"alarm-telegram: {route['name']} {chat}: {e}", file=sys.stderr)
+    return failed, raised_in
+
+
+def main():
+    if sys.argv[1:] == ["--sweep"]:
+        conf_env()
+        late = unmute()
+        sys.exit(1 if sweep() or late else 0)
+    if sys.argv[1:] == ["--release"]:
+        conf_env()
+        sys.exit(release())
+    status = env("status", "")
+    now = int(env("when") or time.time())
+    os.makedirs(STATE_DIR, exist_ok=True)
+    owner = sys.argv[1:]
+    if hold(owner, status, int(time.time())):
+        sys.exit(0)
+    failed, raised_in = deliver(owner, status, now)
     # Последним: недоступный разбор не задерживает чаты проектов. Только новое
     # сообщение — правка того же эпизода (снижение до WARNING) разбора не просит.
     if raised_in:
