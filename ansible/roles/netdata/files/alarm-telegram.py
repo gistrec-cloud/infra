@@ -39,7 +39,8 @@ netdata при этом считает их отправленными и сам
 ложится снимок окружения и чаты из argv, в incident-triage — POST /netdata/hold
 со сроком: CRITICAL ждёт до 3 минут, WARNING до 15. Пока придержан, эскалация
 до CRITICAL сокращает срок до now+3 мин и повторяет POST, снижение до WARNING
-только обновляет снимок, CLEAR/REMOVED удаляет запись — всплеск проглочен.
+только обновляет снимок, CLEAR/REMOVED удаляет запись — всплеск проглочен,
+в разбор уходит POST /netdata/clear с началом эпизода (для дайджеста).
 События уже открытого эпизода идут обычным путём.
 
 Отпускает --release (alarm-telegram-release.timer, раз в 30 с): аларм в API
@@ -346,6 +347,18 @@ def post_hold(rec):
         print(f"alarm-telegram: hold: {e}", file=sys.stderr)
 
 
+def post_clear(rec):
+    """POST /netdata/clear: придержанный эпизод погас и не отправлен. Разбор
+    пишет его в дайджест, даже если сам CLEAR не застал (спайк короче его опроса,
+    API netdata недоступен). when — начало эпизода, как в POST hold."""
+    body = {k: rec["env"].get(k, "") for k in TRIAGE_FIELDS}
+    body.update(when=str(rec["start"]), status="CLEAR")
+    try:
+        triage_call("/clear", body)
+    except Exception as e:  # noqa: BLE001 — дайджест best effort, Telegram он не трогает
+        print(f"alarm-telegram: clear: {e}", file=sys.stderr)
+
+
 def hold(owner, status, wall):
     """Придержать событие до решения разбора. True — Telegram сейчас не трогать."""
     host, alarm_id = env("host", ""), env("alarm_id", "")
@@ -375,6 +388,7 @@ def hold(owner, status, wall):
         elif closed:
             os.remove(path)
             print(f"alarm-telegram: hold: {name}: {status} during hold, not sent", file=sys.stderr)
+            post_clear(rec)
             return True
         elif status == "CRITICAL" and rec["env"]["status"] != "CRITICAL":
             rec["deadline"] = min(rec["deadline"], wall + HOLD["CRITICAL"])
@@ -472,6 +486,7 @@ def release(now=None):
             continue
         if clear:
             suppress(path, rec, "CLEAR in netdata", now, cleared=True)
+            post_clear(rec)
             continue
         decision = verdict(rec) if hooked() else None
         if decision == "suppress":
