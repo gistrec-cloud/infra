@@ -496,6 +496,30 @@
     daemon_reload: "{{ netdata_sweep_units is changed }}"
   when: netdata_telegram_bot_token | length > 0 and netdata_telegram_chat_id | length > 0
 
+# С хуком разбора новый алерт сначала придерживается; отпускает его (или снимает)
+# alarm-telegram --release раз в 30 с. Отдельный таймер, а не уборка: срок
+# CRITICAL — 3 минуты, двухминутный шаг уборки съел бы его почти весь. Везде,
+# где стоит отправитель: без придержанных прогон сразу выходит, а придержанное
+# до снятия хука всё равно будет отпущено.
+- name: Install the alarm-telegram release timer
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop:
+    - alarm-telegram-release.service
+    - alarm-telegram-release.timer
+  register: netdata_release_units
+  when: netdata_telegram_bot_token | length > 0 and netdata_telegram_chat_id | length > 0
+
+- name: Enable the alarm-telegram release timer
+  ansible.builtin.systemd:
+    name: alarm-telegram-release.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ netdata_release_units is changed }}"
+  when: netdata_telegram_bot_token | length > 0 and netdata_telegram_chat_id | length > 0
+
 # Статус-страница: status-snapshot раз в минуту собирает из API парента
 # status.json (полный — для приватной страницы за fleet-auth, урезанный — для
 # публичной), страницы — статика, которую раздаёт nginx.

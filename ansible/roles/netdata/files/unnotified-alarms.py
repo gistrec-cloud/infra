@@ -16,7 +16,11 @@ WARNING; рестарты и переподключения эпизод не п
 Пока лежит файл заглушки (scripts/mute-alerts.sh), молчим и помечаем найденное
 отмеченным: всё, что горит к концу заглушки, досылает alarm-telegram --sweep.
 Его досылку netdata-meta.db не видит, поэтому аларм с открытым эпизодом
-alarm-telegram тоже считается сообщённым."""
+alarm-telegram тоже считается сообщённым.
+
+Алерт, который alarm-telegram придержал для разбора (incident-triage), здесь
+сообщённым и выглядит: alarm-notify по нему запускался, exec_run в базе есть.
+Отпустит его или подавит alarm-telegram --release, не этот скрипт."""
 import json
 import os
 import re
