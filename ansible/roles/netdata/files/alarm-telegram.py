@@ -354,6 +354,9 @@ def hold(owner, status, wall):
     with locked():
         rec = read_held(path)
         closed = status not in HOLD
+        if rec and rec.get("cleared") and not closed:
+            os.remove(path)  # подавлен, потому что погас; снова горит — это новый эпизод
+            rec = None
         if rec and rec.get("suppressed"):
             if closed:
                 os.remove(path)
@@ -403,12 +406,13 @@ def verdict(rec):
     return None
 
 
-def suppress(path, rec, why, now):
-    """Не слать придержанное, но помнить: его CLEAR и повторы тоже молчат."""
+def suppress(path, rec, why, now, cleared=False):
+    """Не слать придержанное, но помнить: его CLEAR и повторы тоже молчат.
+    cleared — подавлен, потому что аларм погас: новый подъём уже не повтор, а новый эпизод."""
     with locked():
         if read_held(path) != rec:  # пришло новое событие — решит следующий прогон
             return
-        write_held(path, {"suppressed": rec["env"]["status"], "since": now, "env": rec["env"]})
+        write_held(path, {"suppressed": rec["env"]["status"], "cleared": cleared, "since": now, "env": rec["env"]})
     print(f"alarm-telegram: release: {rec['env']['name']} on {rec['env']['host']}: {why}, not sent", file=sys.stderr)
 
 
@@ -458,13 +462,16 @@ def release(now=None):
             # CLEAR от alarm-notify не пришёл (как у уборки) — забыть, когда опоздать ему уже некуда.
             late = clear and now - max(int(a.get("last_status_change") or 0),
                                        int(a.get("delay_up_to_timestamp") or 0)) >= SWEEP_GRACE
-            if alarms is not None and (a is None or late):
+            # Погасший и снова горящий — новый эпизод: запись не должна его глушить
+            # (во время заглушки его подъём hold() не увидит, досылка — увидит).
+            again = bool(rec.get("cleared")) and bool(a) and a.get("status") in HOLD
+            if alarms is not None and (a is None or late or again):
                 with locked():
                     if read_held(path) == rec:
                         os.remove(path)
             continue
         if clear:
-            suppress(path, rec, "CLEAR in netdata", now)
+            suppress(path, rec, "CLEAR in netdata", now, cleared=True)
             continue
         decision = verdict(rec) if hooked() else None
         if decision == "suppress":
@@ -564,13 +571,15 @@ def catch_up(now):
             if status not in ("CRITICAL", "WARNING") or a.get("silenced") or a.get("recipient") == "silent":
                 continue
             # Придержанное отпустит (или подавит) --release, решение за разбором.
-            # Кроме CRITICAL поверх подавленного WARNING: эскалацию во время
-            # заглушки alarm-notify не прислал, hold() её не видел, и без
-            # досылки она молчала бы до CLEAR.
+            # Кроме того, чего hold() не видел, потому что во время заглушки
+            # alarm-notify молчал: CRITICAL поверх придержанного или подавленного
+            # WARNING и новый подъём после подавленного «погас». Без досылки они
+            # молчали бы до CLEAR или ушли бы устаревшим WARNING.
             hpath = held_path(host, alarm_id)
             rec = read_held(hpath)
             if rec is not None:
-                if not (rec.get("suppressed") and rec["suppressed"] != "CRITICAL" and status == "CRITICAL"):
+                snap = rec.get("suppressed") or rec["env"]["status"]
+                if not (rec.get("cleared") or (status == "CRITICAL" and snap != "CRITICAL")):
                     continue
                 with locked():
                     if read_held(hpath) == rec:

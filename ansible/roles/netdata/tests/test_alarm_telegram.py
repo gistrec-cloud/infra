@@ -399,6 +399,24 @@ class Mute(Base):
         self.assertTrue(fake.to(OWNER)[0][1]["text"].startswith("🔴 Критично"))
         self.assertIsNone(at.read_held(at.held_path("russia-03", "9")))
 
+    def test_new_outage_after_cleared_suppression_raised_after_mute(self):
+        # Придержанный CRITICAL погас (подавлен как «погас»), во время заглушки снова упал.
+        fake = Fake()
+        at.write_held(at.held_path("russia-03", "9"),
+                      {"suppressed": "CRITICAL", "cleared": True, "since": T0, "env": {}})
+        self.write_mute(T0 + 600)
+        self.assertEqual(self.run_unmute(fake, self.alarm(), T0 + 660)[0], 0)
+        self.assertTrue(fake.to(OWNER)[0][1]["text"].startswith("🔴 Критично"))
+
+    def test_critical_over_held_warning_raised_after_mute_not_stale_warning(self):
+        fake = Fake()
+        at.write_held(at.held_path("russia-03", "9"), {"start": T0, "held_since": T0, "deadline": T0 + 900,
+                                                         "env": {"status": "WARNING"}, "owner": [OWNER]})
+        self.write_mute(T0 + 600)
+        self.assertEqual(self.run_unmute(fake, self.alarm(), T0 + 660)[0], 0)
+        self.assertTrue(fake.to(OWNER)[0][1]["text"].startswith("🔴 Критично"))
+        self.assertIsNone(at.read_held(at.held_path("russia-03", "9")))
+
     def test_suppressed_critical_stays_quiet_after_mute(self):
         fake = Fake()
         at.write_held(at.held_path("russia-03", "9"), {"suppressed": "CRITICAL", "since": T0, "env": {}})
@@ -668,6 +686,19 @@ class Triage(Base):
         self.assertIn(f"when={T0 + 60}&status=CRITICAL", decision.full_url)
         self.run_release(fake, hook, T0 + 240, alarms=crit)
         self.assertTrue(fake.to(OWNER)[0][1]["text"].startswith("🔴 Критично"))
+
+    def test_raise_after_cleared_suppression_is_a_new_hold(self):
+        fake, hook = Fake(), Hook()
+        self.hold_critical(fake, hook)
+        self.run_release(fake, hook, self.W + 30, alarms={"7": {"id": 7, "status": "CLEAR",
+                                                                "last_status_change": self.W + 20}})
+        self.assertTrue(self.held()["cleared"])
+        # CLEAR от alarm-notify потерялся, аларм упал снова: это новый эпизод, а не повтор
+        self.run_hooked(fake, hook, "CRITICAL", T0 + 120, wall=T0 + 125, **PM2_DOWN)
+        rec = self.held()
+        self.assertNotIn("suppressed", rec)
+        self.assertEqual(rec["start"], T0 + 120)
+        self.assertEqual(len(hook.posted("/hold")), 2)
 
     def test_escalation_shortens_deadline(self):
         fake, hook = Fake(), Hook()
