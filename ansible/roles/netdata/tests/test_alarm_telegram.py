@@ -601,6 +601,9 @@ class Triage(Base):
                 self.assertEqual(code, 0)
                 self.assertIn("during hold, not sent", err)
                 self.assertIsNone(self.held(self.RAM))
+                # разбор узнаёт о погасшем эпизоде с его началом — для дайджеста
+                (cleared,) = hook.posted("/clear")
+                self.assertEqual((cleared["status"], cleared["when"], cleared["alarm_id"]), ("CLEAR", str(T0), "3"))
                 self.assertEqual(self.run_release(fake, hook, T0 + 9000)[0], 0)
                 self.assertEqual(fake.calls, [])
 
@@ -610,6 +613,7 @@ class Triage(Base):
         self.run_release(fake, hook, self.W + 9000, alarms={"7": {"id": 7, "status": "CLEAR",
                                                                   "last_status_change": self.W + 8990}})
         self.assertEqual(fake.calls, [])
+        self.assertTrue(any(r.full_url.endswith("/clear") for r, _ in hook.reqs))  # попытка, сбой не мешает
         # опоздавший CLEAR от alarm-notify — тоже тишина, не «решено» без начала
         self.run_hooked(fake, hook, "CLEAR", self.W + 9010, **PM2_DOWN)
         self.assertEqual(fake.calls, [])
