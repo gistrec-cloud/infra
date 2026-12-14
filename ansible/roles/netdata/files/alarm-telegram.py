@@ -383,10 +383,16 @@ def hold(owner, status, wall):
     return True
 
 
-def verdict(host, alarm_id):
-    """Решение разбора: wait/send/suppress, "unknown" — разбор аларма не знает, None — сбой."""
+def verdict(rec):
+    """Решение разбора: wait/send/suppress, "unknown" — разбор не знает этого
+    эпизода в этом статусе (не дошёл POST hold, разбор перезапускался), None — сбой.
+    when и status в запросе: решение по прошлому эпизоду или по WARNING до
+    эскалации к придержанному CRITICAL не относится."""
+    ev = rec["env"]
+    host, alarm_id = ev["host"], ev["alarm_id"]
+    query = {"host": host, "alarm_id": alarm_id, "when": str(rec["start"]), "status": ev["status"]}
     try:
-        return json.loads(triage_call("/decision", query={"host": host, "alarm_id": alarm_id}))["decision"]
+        return json.loads(triage_call("/decision", query=query))["decision"]
     except urllib.error.HTTPError as e:
         if e.code == 404:
             return "unknown"
@@ -460,7 +466,7 @@ def release(now=None):
         if clear:
             suppress(path, rec, "CLEAR in netdata", now)
             continue
-        decision = verdict(host, alarm_id) if hooked() else None
+        decision = verdict(rec) if hooked() else None
         if decision == "suppress":
             suppress(path, rec, "suppressed by triage", now)
             continue
@@ -558,8 +564,17 @@ def catch_up(now):
             if status not in ("CRITICAL", "WARNING") or a.get("silenced") or a.get("recipient") == "silent":
                 continue
             # Придержанное отпустит (или подавит) --release, решение за разбором.
-            if os.path.exists(held_path(host, alarm_id)):
-                continue
+            # Кроме CRITICAL поверх подавленного WARNING: эскалацию во время
+            # заглушки alarm-notify не прислал, hold() её не видел, и без
+            # досылки она молчала бы до CLEAR.
+            hpath = held_path(host, alarm_id)
+            rec = read_held(hpath)
+            if rec is not None:
+                if not (rec.get("suppressed") and rec["suppressed"] != "CRITICAL" and status == "CRITICAL"):
+                    continue
+                with locked():
+                    if read_held(hpath) == rec:
+                        os.remove(hpath)
             owner = [c for c, crit in recipients(conf, a.get("recipient") or "").items() if status == "CRITICAL" or not crit]
             targets = [(c, render_owner) for c in owner]
             route = route_of(routes, a) if status == "CRITICAL" else None

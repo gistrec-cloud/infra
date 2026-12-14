@@ -389,6 +389,23 @@ class Mute(Base):
         self.run_alarm(fake, "CLEAR", T0 + 900, **HEALTH)
         self.assertEqual(fake.to(OWNER)[-1][0], "editMessageText")
 
+    def test_critical_over_suppressed_warning_raised_after_mute(self):
+        # WARNING подавлен разбором, во время заглушки вырос до CRITICAL: alarm-notify
+        # его не прислал, досылка обязана отправить, а не пропустить из-за .held.
+        fake = Fake()
+        at.write_held(at.held_path("russia-03", "9"), {"suppressed": "WARNING", "since": T0, "env": {}})
+        self.write_mute(T0 + 600)
+        self.assertEqual(self.run_unmute(fake, self.alarm(), T0 + 660)[0], 0)
+        self.assertTrue(fake.to(OWNER)[0][1]["text"].startswith("🔴 Критично"))
+        self.assertIsNone(at.read_held(at.held_path("russia-03", "9")))
+
+    def test_suppressed_critical_stays_quiet_after_mute(self):
+        fake = Fake()
+        at.write_held(at.held_path("russia-03", "9"), {"suppressed": "CRITICAL", "since": T0, "env": {}})
+        self.write_mute(T0 + 600)
+        self.assertEqual(self.run_unmute(fake, self.alarm(), T0 + 660)[0], 0)
+        self.assertEqual(fake.calls, [])
+
     def test_active_mute_is_left_alone(self):
         fake = Fake()
         self.write_mute(T0 + 600)
@@ -502,9 +519,10 @@ class Hook:
         if self.fail:
             raise self.fail
         if "/decision?" in req.full_url:
-            if self.decision is None:
+            decision = self.decision(req.full_url) if callable(self.decision) else self.decision
+            if decision is None:
                 raise at.urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, io.BytesIO())
-            return io.BytesIO(json.dumps({"decision": self.decision}).encode())
+            return io.BytesIO(json.dumps({"decision": decision}).encode())
         return io.BytesIO(b'{"ok": true}')
 
     def posted(self, path):
@@ -631,6 +649,25 @@ class Triage(Base):
         self.assertNotIn("suppressed", rec)
         self.assertEqual((rec["start"], rec["deadline"]), (T0 + 60, T0 + 240))
         self.assertEqual(fake.calls, [])
+
+    def test_suppress_for_warning_does_not_apply_to_critical_triage_never_saw(self):
+        # Разбор подавил WARNING; POST hold для CRITICAL не дошёл. Решение по
+        # WARNING к CRITICAL не относится: 404, повтор POST, отпускает срок.
+        fake = Fake()
+        hook = Hook(decision=lambda url: "suppress" if "status=WARNING" in url else None)
+        self.run_hooked(fake, hook, "WARNING", T0, **self.RAM)
+        self.run_release(fake, hook, T0 + 10, alarms={"3": {"id": 3, "status": "WARNING"}})
+        hook.fail = ConnectionRefusedError(111, "refused")
+        self.run_hooked(fake, hook, "CRITICAL", T0 + 60, **self.RAM)
+        hook.fail = None
+        crit = {"3": {"id": 3, "status": "CRITICAL"}}
+        self.run_release(fake, hook, T0 + 90, alarms=crit)
+        self.assertEqual(fake.calls, [])
+        self.assertEqual(hook.posted("/hold")[-1]["status"], "CRITICAL")
+        decision = [r for r, _ in hook.reqs if "/decision?" in r.full_url][-1]
+        self.assertIn(f"when={T0 + 60}&status=CRITICAL", decision.full_url)
+        self.run_release(fake, hook, T0 + 240, alarms=crit)
+        self.assertTrue(fake.to(OWNER)[0][1]["text"].startswith("🔴 Критично"))
 
     def test_escalation_shortens_deadline(self):
         fake, hook = Fake(), Hook()
