@@ -33,13 +33,18 @@
 # DR never restores them. No pm2 involved, hence no jlist gate. Registry
 # contract (same as backup-envs.sh): a missing env key defaults to [.env],
 # an EXPLICIT env: [] opts out — only the latter is skipped here.
+# Missing env is split off first: comparing an undefined key fails the task.
 - name: Select this host's env-only apps
   ansible.builtin.set_fact:
     apppm2_env_apps: >-
+      {{ (apppm2_env_candidates | selectattr('value.env', 'undefined') | list)
+         + (apppm2_env_candidates | selectattr('value.env', 'defined')
+            | rejectattr('value.env', 'equalto', []) | list) }}
+  vars:
+    apppm2_env_candidates: >-
       {{ apps | default({}) | dict2items
          | selectattr('value.host', 'equalto', inventory_hostname)
-         | rejectattr('value.process', 'defined')
-         | rejectattr('value.env', 'equalto', []) | list }}
+         | rejectattr('value.process', 'defined') | list }}
 
 - name: Restore env-only apps
   ansible.builtin.include_tasks: envonly.yml
