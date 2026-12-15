@@ -2,11 +2,13 @@
 reader is replaced, pm2 logs are real files in a temp dir.
 
 Run: python3 -m unittest discover -s ansible/roles/triage_collect/tests -v"""
-import importlib.util
 import importlib.machinery
+import importlib.util
+import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "files", "triage-collect.py")
 loader = importlib.machinery.SourceFileLoader("triage_collect", FILE)
@@ -14,9 +16,9 @@ spec = importlib.util.spec_from_loader("triage_collect", loader)
 tc = importlib.util.module_from_spec(spec)
 loader.exec_module(tc)
 
-CFG = {"pm2_apps": ["glucose", "glucose-libre", "clear-transcript-bot"],
+CFG = {"pm2_apps": ["glucose", "glucose-libre", "clear-transcript-bot", "market-data-collector"],
        "kernel_alarms": ["oom_kill_notify"],
-       "alarms": {"glucose_data_stale": {"pm2": ["glucose-libre"], "units": ["s3-mirror.service"]}}}
+       "alarms": {"market_data_stale": {"pm2": ["market-data-collector"], "units": ["s3-mirror.service"]}}}
 
 
 class Plan(unittest.TestCase):
@@ -31,11 +33,19 @@ class Plan(unittest.TestCase):
         self.assertEqual(tc.plan("pm2_app_down", "app.pm2_glucose-libre_processes", CFG),
                          [("pm2:glucose-libre", "pm2", "glucose-libre")])
 
+    def test_logs_never_apps_get_state_only_by_chart_and_by_mapping(self):
+        cfg = {**CFG, "pm2_logs_never": ["glucose-*"],
+               "alarms": {"glucose_data_stale": {"pm2": ["glucose-publisher", "market-data-collector"]}}}
+        self.assertEqual(tc.plan("pm2_app_down", "app.pm2_glucose-libre_processes", cfg),
+                         [("pm2:glucose-libre:state", "pm2_state", "glucose-libre")])
+        self.assertEqual([k for _, k, _ in tc.plan("glucose_data_stale", "filecheck_glucose.x", cfg)],
+                         ["pm2_state", "pm2"])
+
     def test_pm2_app_not_in_allowlist_is_not_read(self):
         self.assertEqual(tc.plan("pm2_app_down", "app.pm2_other-bot_processes", CFG), [])
 
     def test_mapped_alarm_reads_its_apps_and_units(self):
-        kinds = [k for _, k, _ in tc.plan("glucose_data_stale", "filecheck_glucose.x", CFG)]
+        kinds = [k for _, k, _ in tc.plan("market_data_stale", "filecheck_market.x", CFG)]
         self.assertEqual(kinds, ["pm2", "unit_state", "unit_journal"])
 
     def test_reader_failure_is_reported_per_source(self):
@@ -46,7 +56,7 @@ class Plan(unittest.TestCase):
 
     def test_total_size_is_capped(self):
         big = "x" * (tc.TOTAL_BYTES - 10)
-        out = tc.collect("glucose_data_stale c", CFG, reader=lambda kind, arg, cfg: big)
+        out = tc.collect("market_data_stale c", CFG, reader=lambda kind, arg, cfg: big)
         self.assertLessEqual(sum(map(len, out["sources"].values())), tc.TOTAL_BYTES)
         self.assertIn("skipped: total size cap", out["errors"].values())
 
@@ -95,6 +105,28 @@ class Pm2Logs(unittest.TestCase):
     def test_no_logs_is_an_error(self):
         with self.assertRaises(OSError):
             tc.pm2_logs("missing", self.dir)
+
+    def test_state_reports_liveness_without_any_log_content(self):
+        self.put("glucose-libre-out.log", "high glucose 10,8 mmol/L\n")
+        pids, proc = os.path.join(self.dir, "pids"), os.path.join(self.dir, "proc")
+        os.makedirs(os.path.join(proc, "4242"))
+        os.mkdir(pids)
+        with open(os.path.join(proc, "uptime"), "w") as f:
+            f.write("1000.00 1.00\n")
+        ticks = os.sysconf("SC_CLK_TCK")
+        with open(os.path.join(proc, "4242", "stat"), "w") as f:
+            f.write("4242 (py thon) S " + " ".join(["0"] * 18) + f" {400 * ticks} 0\n")
+        with open(os.path.join(pids, "glucose-libre-24.pid"), "w") as f:
+            f.write("4242")
+        with open(os.path.join(pids, "glucose-libre-25.pid"), "w") as f:
+            f.write("999999")
+        cfg = {"pm2_apps": ["glucose-libre"], "pm2_logs_never": ["glucose-*"], "pm2_pid_dir": pids,
+               "pm2_log_dir": self.dir}
+        with mock.patch.object(tc, "PROC", proc):
+            out = tc.collect("pm2_app_down app.pm2_glucose-libre_processes", cfg)
+        self.assertEqual(out["sources"], {"pm2:glucose-libre:state": "pm2 id 24: pid 4242 running, state S, uptime 600s\n"
+                                                                     "pm2 id 25: pid 999999 not running"})
+        self.assertNotIn("mmol", json.dumps(out))
 
 
 if __name__ == "__main__":

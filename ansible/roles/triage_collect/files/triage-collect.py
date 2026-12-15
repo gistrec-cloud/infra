@@ -11,10 +11,15 @@ a daemon when none is running), systemd state comes from `systemctl show` and
 `journalctl`, never from anything that can change a unit. Runs as the
 unprivileged triage-ro user (group systemd-journal for other units' logs).
 
+Apps matching `pm2_logs_never` (health data: glucose readings) never have
+their logs read: they get `pm2_state` instead, process liveness and uptime
+from pm2 pid files and /proc, no log content.
+
 Answer: {"sources": {name: text}, "errors": {name: reason}}. Unknown alarm =
 empty sources, exit 0: "nothing to add" is not a failure."""
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
@@ -23,6 +28,7 @@ import subprocess
 import sys
 
 CONFIG = "/etc/triage-collect.json"
+PROC = "/proc"
 TOKEN = re.compile(r"^[A-Za-z0-9_.:@-]{1,128}$")
 LINES = 100
 SOURCE_BYTES = 16 * 1024
@@ -55,8 +61,12 @@ def plan(alarm: str, chart: str, cfg: dict) -> list[tuple[str, str, str]]:
     app = pm2_app_of(chart, cfg.get("pm2_apps", []))
     if app and app not in apps:
         apps.insert(0, app)
+    never = cfg.get("pm2_logs_never", [])
     for a in apps:
-        out.append((f"pm2:{a}", "pm2", a))
+        if any(fnmatch.fnmatchcase(a, p) for p in never):
+            out.append((f"pm2:{a}:state", "pm2_state", a))
+        else:
+            out.append((f"pm2:{a}", "pm2", a))
     for unit in entry.get("units", []):
         out.append((f"unit:{unit}:state", "unit_state", unit))
         out.append((f"unit:{unit}:journal", "unit_journal", unit))
@@ -92,6 +102,33 @@ def pm2_logs(app: str, log_dir: str) -> dict[str, str]:
     return {f.removesuffix(".log"): tail_file(os.path.join(log_dir, f)) for f in found[:4]}
 
 
+def pm2_state(app: str, pid_dir: str) -> str:
+    """One line per pm2 instance: alive or not, uptime. Nothing from the app's
+    output: this is for apps whose logs must not leave the host."""
+    name = re.compile(rf"^{re.escape(app)}-(\d+)\.pid$")
+    found = sorted((m.group(1), f) for f in os.listdir(pid_dir) if (m := name.match(f)))
+    if not found:
+        raise OSError("no pm2 pid files")
+    with open(f"{PROC}/uptime", encoding="ascii") as f:
+        boot_age = float(f.read().split()[0])
+    ticks = os.sysconf("SC_CLK_TCK")
+    lines = []
+    for pm_id, f in found:
+        pid = tail_file(os.path.join(pid_dir, f)).strip()
+        if not pid.isdigit():
+            lines.append(f"pm2 id {pm_id}: bad pid file")
+            continue
+        try:
+            with open(f"{PROC}/{pid}/stat", encoding="utf-8", errors="replace") as st:
+                fields = st.read().rpartition(")")[2].split()
+        except OSError:
+            lines.append(f"pm2 id {pm_id}: pid {pid} not running")
+            continue
+        uptime = int(boot_age - int(fields[19]) / ticks)  # field 22: start time in ticks after boot
+        lines.append(f"pm2 id {pm_id}: pid {pid} running, state {fields[0]}, uptime {uptime}s")
+    return "\n".join(lines)
+
+
 def run(argv: list[str]) -> str:
     res = subprocess.run(argv, capture_output=True, timeout=CMD_TIMEOUT, env=ENV, stdin=subprocess.DEVNULL,
                          check=False)
@@ -107,6 +144,8 @@ def read(kind: str, arg: str, cfg: dict) -> dict[str, str] | str:
         return run(["journalctl", "-k", "--since=-1h", f"-n{LINES}", "--no-pager", "-q", "-o", "short-iso"])
     if kind == "pm2":
         return pm2_logs(arg, cfg["pm2_log_dir"])
+    if kind == "pm2_state":
+        return pm2_state(arg, cfg["pm2_pid_dir"])
     if kind == "unit_state":
         return run(["systemctl", "show", "--no-pager", f"--property={UNIT_PROPS}", "--", arg])
     if kind == "unit_journal":

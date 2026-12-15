@@ -47,6 +47,8 @@
     dest: /etc/triage-collect.json
     content: >-
       {{ {'pm2_log_dir': triage_collect_pm2_log_dir,
+          'pm2_pid_dir': triage_collect_pm2_pid_dir,
+          'pm2_logs_never': triage_collect_pm2_logs_never,
           'pm2_apps': triage_collect_pm2_apps,
           'kernel_alarms': triage_collect_kernel_alarms,
           'alarms': triage_collect_alarms} | to_nice_json }}{{ '\n' }}

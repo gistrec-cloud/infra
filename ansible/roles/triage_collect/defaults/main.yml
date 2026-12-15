@@ -18,6 +18,12 @@ triage_collect_from: >-
      else hostvars[triage_collect_client].wireguard_ip }}
 
 triage_collect_pm2_log_dir: "/home/{{ admin_user }}/.pm2/logs"
+triage_collect_pm2_pid_dir: "/home/{{ admin_user }}/.pm2/pids"
+
+# fnmatch patterns of pm2 apps whose logs never leave the host: they print
+# health data (glucose readings), which redaction cannot recognise. Alarms on
+# them get process state only (alive, uptime) next to the netdata charts.
+triage_collect_pm2_logs_never: ["glucose-*"]
 
 # pm2 apps whose logs a pm2_* alarm on their chart may read: registry
 # processes on this host, plus what netdata watches here (netdata_pm2_apps and
