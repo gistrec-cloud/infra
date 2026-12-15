@@ -70,6 +70,10 @@ def plan(alarm: str, chart: str, cfg: dict) -> list[tuple[str, str, str]]:
     for unit in entry.get("units", []):
         out.append((f"unit:{unit}:state", "unit_state", unit))
         out.append((f"unit:{unit}:journal", "unit_journal", unit))
+    # Units whose journal must not leave the host (a customer's app: client
+    # IPs in the access log): `systemctl show` only.
+    for unit in entry.get("units_state", []):
+        out.append((f"unit:{unit}:state", "unit_state", unit))
     return out
 
 

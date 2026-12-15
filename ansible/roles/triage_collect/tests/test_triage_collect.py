@@ -41,6 +41,11 @@ class Plan(unittest.TestCase):
         self.assertEqual([k for _, k, _ in tc.plan("glucose_data_stale", "filecheck_glucose.x", cfg)],
                          ["pm2_state", "pm2"])
 
+    def test_state_only_units_never_read_the_journal(self):
+        cfg = {"alarms": {"edalle_foodops_prod_down": {"units_state": ["edalle@prod.service"]}}}
+        self.assertEqual(tc.plan("edalle_foodops_prod_down", "httpcheck_x.y", cfg),
+                         [("unit:edalle@prod.service:state", "unit_state", "edalle@prod.service")])
+
     def test_pm2_app_not_in_allowlist_is_not_read(self):
         self.assertEqual(tc.plan("pm2_app_down", "app.pm2_other-bot_processes", CFG), [])
 
