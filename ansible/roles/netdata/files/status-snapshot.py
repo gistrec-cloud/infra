@@ -64,6 +64,9 @@ REQUIRED = r'^(pm2_app_down|mysql_down|clickhouse_down)$|_health_down$|_healthch
 # WARNING этих алармов красит строку, но не заголовок: потери и задержка на
 # канале RF↔EU бывают почти каждый вечер и сами по себе ничего не ломают.
 QUIET_WARN = r'^link_'
+# Нет данных с устройства (датчик снят, телефон не выгружает) при живом сервисе:
+# аларм шлёт Telegram и виден в списке, но строку, заголовок и outage не трогает
+DATA_ALARMS = r'^glucose_data_stale$'
 MAJOR_FROM = 2  # столько prod-проектов в outage — заголовок «Major outage»
 
 # Публичная подпись пробы: в именах этих джоб — ноды, а ноды наружу не отдаём
@@ -267,7 +270,7 @@ def build(cfg):
         for a in alarms:
             if now - a['last_updated'] > STALE_SEC:
                 continue
-            a = dict(a, host=h, status=known_status(a['status']))
+            a = dict(a, host=h, status=known_status(a['status']), data=bool(re.search(DATA_ALARMS, a['name'])))
             p = project_of(a)
             # стоковые алерты netdata показываются, только когда горят, — в строке VPS
             if not p and RANK[a['status']] >= 2:
@@ -298,15 +301,15 @@ def build(cfg):
 
     def one(item):
         name, alarms = item
-        alarms.sort(key=lambda a: (-RANK[a['status']], a['name']))
+        alarms.sort(key=lambda a: (a.get('data', False), -RANK[a['status']], a['name']))
         kind = ('external' if name in EXTERNAL_ROWS else 'infra' if name in INFRA_ROWS
                 else 'prod' if name in prod else 'pet')
         pm2_hosts = sorted({a['host'] for a in alarms if a['chart'].startswith('app.pm2_')})
         return dict(
-            name=name, kind=kind, worst=alarms[0]['status'],
+            name=name, kind=kind, worst=next((a['status'] for a in alarms if not a.get('data')), 'UNDEFINED'),
             # у чужого API outage нет: его сбой и так не наш
-            outage=kind != 'external' and any(a['status'] == 'CRITICAL' and (a.get('missing') or is_required(name, a))
-                                              for a in alarms),
+            outage=kind != 'external' and any(a['status'] == 'CRITICAL' and not a.get('data')
+                                              and (a.get('missing') or is_required(name, a)) for a in alarms),
             # у чужого API нод нет: хост алерта — лишь откуда идёт проба
             hosts=[] if kind == 'external' else hosts_map.get(name) or pm2_hosts or sorted({a['host'] for a in alarms if not a.get('missing')}),
             link_host=alarms[0]['host'], sentry=cfg['sentry'].get(name),
@@ -315,7 +318,7 @@ def build(cfg):
             # chart — для feed(): по нему чат проекта видит, какой процесс или проба
             alarms=[dict(name=a['name'], chart=a.get('chart', ''), status=a['status'], value=a.get('value_string'),
                          info=a.get('summary') or a.get('info'), host=a['host'],
-                         since=a.get('last_status_change'), stock=a.get('stock', False))
+                         since=a.get('last_status_change'), stock=a.get('stock', False), data=a.get('data', False))
                     for a in alarms],
         )
 
@@ -344,7 +347,7 @@ def summary(projects):
     (это проекты, а не алерты: в total - crit - warn не входит); major — их среди
     prod не меньше MAJOR_FROM."""
     ours = [p for p in projects if p['kind'] != 'external']
-    hot = [(p, a) for p in ours for a in p['alarms'] if RANK[a['status']] >= 2]
+    hot = [(p, a) for p in ours for a in p['alarms'] if RANK[a['status']] >= 2 and not a.get('data')]
     serious = [a for p, a in hot if not (a['status'] == 'WARNING' and (a['stock'] or p['kind'] == 'pet' or re.search(QUIET_WARN, a['name'])))]
     return dict(total=sum(len(p['alarms']) for p in ours),
                 crit=sum(a['status'] == 'CRITICAL' for _, a in hot),
@@ -399,8 +402,9 @@ def public(snap):
         return dict(h, labels=labels, w=w)
 
     def strip(p):
-        hot = any(RANK[a['status']] >= 2 for a in p['alarms'])
-        dot = 'outage' if p['outage'] else CLS[p['worst']] if hot else 'nodata' if all(RANK[a['status']] == 1 for a in p['alarms']) else 'ok'
+        service = [a for a in p['alarms'] if not a.get('data')]
+        hot = any(RANK[a['status']] >= 2 for a in service)
+        dot = 'outage' if p['outage'] else CLS[p['worst']] if hot else 'nodata' if all(RANK[a['status']] == 1 for a in service) else 'ok'
         return dict(name=p['name'], kind=p['kind'], dot=dot, restart=p['restart'],
                     history={rng: hist(h, p['name']) for rng, h in p['history'].items()})
     # причина наружу не идёт: в ней бывают имена нод
