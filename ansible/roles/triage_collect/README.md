@@ -24,7 +24,8 @@ pm2, журнал ядра и состояние systemd-юнитов по од�
 |---|---|---|
 | логи pm2 | чтение файлов `<app>-{out,error}[-N].log` | CLI pm2 не вызывается: `pm2 status` запустил бы демон |
 | ядро (OOM) | `journalctl -k` | группа `systemd-journal`, только чтение |
-| юнит | `systemctl show`, `journalctl -u` | `show` только читает свойства |
+| юнит (`units`) | `systemctl show`, `journalctl -u` | `show` только читает свойства |
+| юнит (`units_state`) | только `systemctl show` | журнал не читается: так для приложений заказчика, у них в access-логе IP клиентов |
 | pm2 из `triage_collect_pm2_logs_never` | pid-файлы pm2 и `/proc/<pid>/stat`: жив ли процесс, аптайм | содержимое логов не читается вовсе |
 
 Логи `glucose-*` (по умолчанию в `triage_collect_pm2_logs_never`) содержат
@@ -41,7 +42,8 @@ pm2, журнал ядра и состояние systemd-юнитов по од�
 - `triage_collect_managed: true` в host_vars: включает роль на хосте.
 - `triage_collect_ssh_key`: публичный ключ, хранится в инвентаре (`all: vars:`).
 - `triage_collect_alarms`: алармы, по чарту которых не понять процесс:
-  `{glucose_data_stale: {pm2: [glucose-libre], units: []}}`.
+  `{glucose_data_stale: {pm2: [glucose-libre], units: []}}`. Для чужих
+  приложений вместо `units` ставь `units_state`: тогда журнал не уходит с хоста.
 - `triage_collect_pm2_apps`: по умолчанию процессы реестра на хосте плюс то, за
   чем следит netdata.
 

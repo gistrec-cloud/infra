@@ -37,7 +37,8 @@ triage_collect_pm2_apps: >-
      | unique | sort }}
 
 # Alarms whose chart says nothing about the process behind them (file
-# staleness, timers): alarm name -> {pm2: [apps], units: [systemd units]}.
+# staleness, timers): alarm name -> {pm2: [apps], units: [systemd units],
+# units_state: [units whose journal must not leave the host: state only]}.
 triage_collect_alarms: {}
 
 triage_collect_kernel_alarms: [oom_kill_notify, oom_kill]
