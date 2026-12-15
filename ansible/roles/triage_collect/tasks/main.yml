@@ -25,6 +25,15 @@
     append: false
     state: present
 
+# Not in the Ubuntu image: copy does not create a file's parent dir.
+- name: Ensure /usr/local/libexec exists
+  ansible.builtin.file:
+    path: /usr/local/libexec
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Install the forced command
   ansible.builtin.copy:
     src: triage-collect.py
