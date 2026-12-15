@@ -98,6 +98,35 @@ class Statuses(unittest.TestCase):
         val, = [p for p in snap["projects"] if p["name"] == "val-id"]
         self.assertEqual((val["worst"], val["outage"]), ("UNDEFINED", False))
 
+    def test_stale_device_data_does_not_paint_live_service(self):
+        def snap(pm2_status):
+            alarms = {str(i): dict(id=i, name=n, chart=c, status=s, last_updated=2_000_000_000,
+                                   last_status_change=2_000_000_000, value_string="-", info="i", summary="",
+                                   source="line=1,file=/etc/netdata/health.d/" + f, units="", recipient="fleetcrit")
+                      for i, (n, c, s, f) in enumerate([
+                          ("glucose_data_stale", "filecheck_glucose.file_modification_time_ago", "CRITICAL", "glucose.conf"),
+                          ("pm2_app_down", "app.pm2_glucose_processes", pm2_status, "pm2.conf")])}
+
+            def get(path):
+                if path.endswith("/api/v1/info"):
+                    return {"mirrored_hosts": ["russia-03"]}
+                return {"alarms": alarms}
+
+            cfg = {"parent": "russia-03", "prod": ["glucose"], "hosts": {}, "required": {}, "sentry": {}}
+            with mock.patch.object(ss, "get", get), mock.patch.object(ss.time, "time", lambda: 2_000_000_000), \
+                    mock.patch.object(ss, "restart", lambda *a: None), mock.patch.object(ss, "history", lambda *a: {}):
+                s = ss.build(cfg)
+            return s, ss.public(s)
+
+        s, pub = snap("CLEAR")
+        self.assertEqual(pub["projects"][0]["dot"], "ok")
+        self.assertEqual((s["summary"]["crit"], s["summary"]["outage"]), (0, 0))
+        self.assertIn("glucose_data_stale", [a["name"] for a in s["projects"][0]["alarms"]])
+
+        s, pub = snap("CRITICAL")
+        self.assertEqual(pub["projects"][0]["dot"], "outage")
+        self.assertEqual((s["summary"]["crit"], s["summary"]["outage"]), (1, 1))
+
 
 class Feed(unittest.TestCase):
     def setUp(self):
