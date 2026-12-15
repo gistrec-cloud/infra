@@ -46,6 +46,9 @@ jobs:
       - name: netdata role scripts (alarm-telegram, status-snapshot)
         # Стандартная библиотека, без сети: api() и urlopen подменены.
         run: python3 -m unittest discover -s ansible/roles/netdata/tests -v
+      - name: triage_collect forced command
+        # Стандартная библиотека; journalctl/systemctl подменены, pm2-логи — файлы во временном каталоге.
+        run: python3 -m unittest discover -s ansible/roles/triage_collect/tests -v
 
   terraform:
     name: terraform validate

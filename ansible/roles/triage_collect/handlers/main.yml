@@ -1,0 +1,6 @@
+---
+# Reload, not restart: existing sessions (the Ansible connection too) stay up.
+- name: Reload sshd
+  ansible.builtin.service:
+    name: ssh
+    state: reloaded

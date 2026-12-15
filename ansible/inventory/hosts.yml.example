@@ -14,6 +14,10 @@ all:
     # but live data, so real values stay in the gitignored copy.
     # breakglass_ssh_keys:
     #   - "sk-ssh-ed25519@openssh.com AAAA... breakglass@fleet"
+    # incident-triage read-only key (triage_collect role, hosts with
+    # triage_collect_managed: true). Public half; the private one is
+    # TRIAGE_SSH_KEY_B64 in 1P «dotenv incident-triage».
+    # triage_collect_ssh_key: "ssh-ed25519 AAAA... incident-triage"
     # Per-zone wildcard TLS (tls role, DNS-01 via Cloudflare): zone => extra
     # SANs beyond the apex. Wildcards cover ONE label — list deeper levels
     # explicitly. Token (DNS:Edit on these zones): vault_cf_acme_token in the
