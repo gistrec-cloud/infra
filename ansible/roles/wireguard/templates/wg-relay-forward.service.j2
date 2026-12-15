@@ -1,0 +1,20 @@
+[Unit]
+# {{ ansible_managed }}
+Description=Accept wg relay traffic in docker's FORWARD chain
+After=docker.service
+# Restarted with docker: its chains are rebuilt then.
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+{% for r in wireguard_relay_pairs %}
+{%   set a = hostvars[r.hosts[0]].wireguard_ip %}
+{%   set b = hostvars[r.hosts[1]].wireguard_ip %}
+{%   for src, dst in [(a, b), (b, a)] %}
+ExecStart=/bin/sh -c 'iptables -C DOCKER-USER -i {{ wireguard_interface }} -o {{ wireguard_interface }} -s {{ src }} -d {{ dst }} -j ACCEPT 2>/dev/null || iptables -I DOCKER-USER -i {{ wireguard_interface }} -o {{ wireguard_interface }} -s {{ src }} -d {{ dst }} -j ACCEPT'
+{%   endfor %}
+{% endfor %}
+
+[Install]
+WantedBy=docker.service

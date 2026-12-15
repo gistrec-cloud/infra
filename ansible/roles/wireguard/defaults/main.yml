@@ -24,6 +24,14 @@ wireguard_private_key: "{{ lookup('vars', 'vault_wg_privkey_' ~ (inventory_hostn
 # russia-01 (2026-08-19). Kept: cheap, and it also holds stateful-firewall state.
 wireguard_keepalive: 25
 
+# Pairs with no working direct path, carried through a third member:
+# [{hosts: [a, b], via: c}]. a and b drop each other's peer entry and route the
+# other's /32 to c; c forwards wg0 -> wg0 (firewall role rule, plus a DOCKER-USER
+# accept where docker's FORWARD policy is drop). Fleet value in group_vars/all.yml.
+wireguard_relays: []
+# The pairs this host relays.
+wireguard_relay_pairs: "{{ wireguard_relays | selectattr('via', 'equalto', inventory_hostname) | list }}"
+
 # Имена сервисов меша (A-записи terraform/dns на wg-адреса), которые роль
 # закрепляет в /etc/hosts. Адрес на каждом прогоне берётся у NS зоны, зона =
 # два последних label'а имени. Реальный список живёт в inventory (all.vars), см. README.

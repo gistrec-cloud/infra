@@ -26,6 +26,13 @@
   # Handlers only run when notified — the sync IS the change.
   changed_when: true
 
+# Our own oneshot (iptables -C || -I): restarting it re-inserts, never duplicates.
+- name: Reapply wg relay forward
+  ansible.builtin.systemd:
+    name: wg-relay-forward.service
+    state: restarted
+    daemon_reload: true
+
 - name: Reload systemd for the docker drop-in
   ansible.builtin.systemd:
     daemon_reload: true

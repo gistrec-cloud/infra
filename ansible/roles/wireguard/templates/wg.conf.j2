@@ -3,13 +3,20 @@
 Address = {{ wireguard_ip }}/{{ wireguard_subnet_cidr }}
 ListenPort = {{ wireguard_port }}
 PrivateKey = {{ wireguard_private_key }}
-{% for peer in groups['all'] | difference([inventory_hostname]) | sort
+{# A relayed pair has no direct peer entry: the other end's /32 rides the relay's peer. #}
+{% set relay = namespace(skip=[], extra={}) %}
+{% for r in wireguard_relays if inventory_hostname in r.hosts %}
+{%   set other = (r.hosts | difference([inventory_hostname]))[0] %}
+{%   set relay.skip = relay.skip + [other] %}
+{%   set relay.extra = relay.extra | combine({r.via: relay.extra.get(r.via, []) + [hostvars[other].wireguard_ip ~ '/32']}) %}
+{% endfor %}
+{% for peer in groups['all'] | difference([inventory_hostname] + relay.skip) | sort
    if hostvars[peer].wireguard_ip is defined %}
 
 # {{ peer }}
 [Peer]
 PublicKey = {{ hostvars[peer].wireguard_pubkey }}
 Endpoint = {{ hostvars[peer].ansible_host }}:{{ hostvars[peer].wireguard_port | default(wireguard_default_port) }}
-AllowedIPs = {{ hostvars[peer].wireguard_ip }}/32
+AllowedIPs = {{ ([hostvars[peer].wireguard_ip ~ '/32'] + relay.extra.get(peer, [])) | join(', ') }}
 PersistentKeepalive = {{ wireguard_keepalive }}
 {% endfor %}
