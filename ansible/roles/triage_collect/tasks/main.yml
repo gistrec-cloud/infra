@@ -51,10 +51,12 @@
           'pm2_logs_never': triage_collect_pm2_logs_never,
           'pm2_apps': triage_collect_pm2_apps,
           'kernel_alarms': triage_collect_kernel_alarms,
-          'alarms': triage_collect_alarms} | to_nice_json }}{{ '\n' }}
+          'alarms': triage_collect_alarms} | to_nice_json }}
     owner: root
     group: root
     mode: "0644"
+    # A broken file fails every request; refuse to install one.
+    validate: /usr/bin/python3 -I -c "import json, sys; json.load(open(sys.argv[1]))" %s
 
 # Root-owned and rendered whole: a rotated key revokes the old one.
 - name: Install the incident-triage key outside any home dir
