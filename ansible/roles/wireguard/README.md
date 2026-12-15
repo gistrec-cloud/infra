@@ -86,11 +86,15 @@ drop). Addresses do not change, so peers' firewalls and services keep matching
 on the same wg IPs. The cost is the extra hop: finland-01 ↔ russia-05 is ~54 ms
 via russia-03 instead of ~16 ms direct.
 
-finland-01 ↔ russia-05 is relayed since 2026-12-15. Every new TCP or UDP flow
-from russia-05 to finland-01's public IP dies inside the RU network (ICMP
-passes, and so do replies to connections finland-01 opens). The November fix,
-moving russia-05 to `wireguard_port: 51821`, no longer helps: a fresh source
-port is dropped too.
+finland-01 ↔ russia-05 is relayed since 2026-12-15. What was observed: WG
+packets leave russia-05 (seen on its `ens3`) but never appear on finland-01's
+`eth0`; neither does test UDP sent from russia-05 to 51820, 40000, 40001 and
+443 (no capture on the russia-05 side for those). TCP connects from russia-05 to finland-01's
+22 and 443 time out. ICMP from russia-05 arrives, and so do replies to
+connections finland-01 opens. A fresh WG source port (the November fix) is lost
+too. Where the packets are lost (RU side, transit or Hetzner's edge) and why is
+not established: a TCP `mtr` stopping at hop 4 only shows that routers past it
+do not answer TCP probes.
 
 ## One-time key generation (per host)
 

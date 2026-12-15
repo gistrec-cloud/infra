@@ -16,9 +16,10 @@ infra_registry_state_dir: /var/lib/gistrec-infra
 geo_registry: "{{ lookup('file', playbook_dir ~ '/../geo.json') | from_json }}"
 
 # --- wireguard role ---
-# finland-01 <-> russia-05 directly: since 2026-12-15 every new TCP/UDP flow from
-# russia-05 to finland-01's public IP dies inside the RU network (ICMP passes;
-# the Nov 2026 source-port change no longer helps). russia-03 reaches both.
+# finland-01 <-> russia-05 directly: since 2026-12-15 new TCP/UDP flows from
+# russia-05 leave it but never show up on finland-01's eth0 (ICMP does; the
+# Nov 2026 source-port change no longer helps). Where and why they are lost is
+# not established. russia-03 reaches both.
 wireguard_relays:
   - {hosts: [finland-01, russia-05], via: russia-03}
 
