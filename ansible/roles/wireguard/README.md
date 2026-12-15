@@ -75,6 +75,23 @@ That host also gets **no inbound 51820 rule** — its firewall is not ours to
 manage. `PersistentKeepalive` keeps conntrack warm, so the tunnel is dialled
 from its side and replies arrive as ESTABLISHED.
 
+## Relayed pairs
+
+A pair with no working direct path goes through a third member, set in
+`wireguard_relays` (`group_vars/all.yml`): `{hosts: [a, b], via: c}`. a and b
+drop each other's `[Peer]` and add the other's /32 to c's `AllowedIPs`; c
+forwards `wg0` → `wg0` (a firewall role rule, plus a `DOCKER-USER` accept kept by
+`wg-relay-forward.service`, since docker sets the iptables FORWARD policy to
+drop). Addresses do not change, so peers' firewalls and services keep matching
+on the same wg IPs. The cost is the extra hop: finland-01 ↔ russia-05 is ~54 ms
+via russia-03 instead of ~16 ms direct.
+
+finland-01 ↔ russia-05 is relayed since 2026-12-15. Every new TCP or UDP flow
+from russia-05 to finland-01's public IP dies inside the RU network (ICMP
+passes, and so do replies to connections finland-01 opens). The November fix,
+moving russia-05 to `wireguard_port: 51821`, no longer helps: a fresh source
+port is dropped too.
+
 ## One-time key generation (per host)
 
 ```bash

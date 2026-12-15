@@ -15,6 +15,13 @@ infra_registry_state_dir: /var/lib/gistrec-infra
 # хоста и прокси-фронты, которые nginx-роль собирает из шаблона.
 geo_registry: "{{ lookup('file', playbook_dir ~ '/../geo.json') | from_json }}"
 
+# --- wireguard role ---
+# finland-01 <-> russia-05 directly: since 2026-12-15 every new TCP/UDP flow from
+# russia-05 to finland-01's public IP dies inside the RU network (ICMP passes;
+# the Nov 2026 source-port change no longer helps). russia-03 reaches both.
+wireguard_relays:
+  - {hosts: [finland-01, russia-05], via: russia-03}
+
 # --- common role ---
 # Apps run under the SSH login user, not a separate service account.
 admin_user: "{{ ansible_user }}"

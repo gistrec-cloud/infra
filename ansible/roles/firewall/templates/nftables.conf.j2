@@ -34,6 +34,10 @@ table inet filter {
         # a bare "policy drop" here silently blackholes containers even though
         # Docker maintains its own accept rules in the ip filter table.
         ct state established,related accept
+{% for r in wireguard_relays | default([]) if r.via == inventory_hostname %}
+        # wg relay {{ r.hosts | join(' <-> ') }}: no direct path between them
+        iifname "{{ wireguard_interface | default('wg0') }}" oifname "{{ wireguard_interface | default('wg0') }}" ip saddr { {{ r.hosts | map('extract', hostvars, 'wireguard_ip') | join(', ') }} } ip daddr { {{ r.hosts | map('extract', hostvars, 'wireguard_ip') | join(', ') }} } accept
+{% endfor %}
         iifname "docker0" accept
         # Compose projects bridge on br-<id>, not docker0 — without this
         # their NEW outbound connections silently hit the drop policy.
