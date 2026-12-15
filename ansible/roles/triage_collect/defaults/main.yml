@@ -1,0 +1,37 @@
+---
+# Read-only host data for incident-triage. Opt-in per host:
+# triage_collect_managed in host_vars. README.md next to this file.
+triage_collect_user: triage-ro
+
+# Public half of the key incident-triage connects with (private half: 1P
+# «dotenv incident-triage», TRIAGE_SSH_KEY_B64). Live data: real value in the
+# gitignored inventory (all: vars:), see hosts.yml.example.
+triage_collect_ssh_key: ""
+
+# Where incident-triage runs. Other hosts see its connections from its wg IP
+# (docker masquerades the bridge); its own host sees the container's bridge
+# address, so there the key is bound to the default docker bridge instead.
+triage_collect_client: finland-01
+triage_collect_docker_subnet: 172.17.0.0/16
+triage_collect_from: >-
+  {{ triage_collect_docker_subnet if inventory_hostname == triage_collect_client
+     else hostvars[triage_collect_client].wireguard_ip }}
+
+triage_collect_pm2_log_dir: "/home/{{ admin_user }}/.pm2/logs"
+
+# pm2 apps whose logs a pm2_* alarm on their chart may read: registry
+# processes on this host, plus what netdata watches here (netdata_pm2_apps and
+# the nodeapp_node_apps it derives groups from).
+triage_collect_pm2_apps: >-
+  {{ ((apps | default({}) | dict2items
+       | selectattr('value.host', 'equalto', inventory_hostname)
+       | map(attribute='value.process.pm2', default=[]) | flatten)
+      + (netdata_pm2_apps | default([]) | map(attribute='name') | list)
+      + (nodeapp_node_apps | default([]) | map(attribute='name') | list))
+     | unique | sort }}
+
+# Alarms whose chart says nothing about the process behind them (file
+# staleness, timers): alarm name -> {pm2: [apps], units: [systemd units]}.
+triage_collect_alarms: {}
+
+triage_collect_kernel_alarms: [oom_kill_notify, oom_kill]

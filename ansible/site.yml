@@ -180,6 +180,11 @@
       tags: [xray]
     - role: netdata
       tags: [netdata]
+    # Read-only host data for incident-triage (logs, unit state) over a
+    # forced-command key. Opt-in per host: triage_collect_managed.
+    - role: triage_collect
+      when: triage_collect_managed | default(false)
+      tags: [triage_collect]
     # App cron jobs come from the apps registry — per app, so a job moves
     # hosts together with its app (edit apps.yml, re-run).
     - role: appcron
