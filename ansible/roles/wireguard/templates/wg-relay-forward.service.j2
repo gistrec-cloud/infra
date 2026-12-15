@@ -2,8 +2,10 @@
 # {{ ansible_managed }}
 Description=Accept wg relay traffic in docker's FORWARD chain
 After=docker.service
-# Restarted with docker: its chains are rebuilt then.
+# Stopped with docker; docker's next start pulls it in again (WantedBy below).
 PartOf=docker.service
+# No docker yet (fresh host): skip quietly, docker's first start runs it.
+ConditionPathExists=/usr/bin/dockerd
 
 [Service]
 Type=oneshot

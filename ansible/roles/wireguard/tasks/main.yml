@@ -94,13 +94,9 @@
 # Relay host: docker sets the iptables FORWARD policy to drop, and a packet
 # must pass every hooked chain, so the firewall role's nft accept alone is not
 # enough. DOCKER-USER survives docker restarts but not reboots: a oneshot tied
-# to docker.service re-inserts the accept.
-- name: Check for docker on a relay host
-  ansible.builtin.stat:
-    path: /usr/bin/dockerd
-  register: wireguard_dockerd
-  when: wireguard_relay_pairs | length > 0
-
+# to docker.service re-inserts the accept. Installed whether docker is there
+# or not: on a fresh host docker comes later in the play, and the unit's
+# ConditionPathExists plus WantedBy=docker.service start it then.
 - name: Let docker's FORWARD chain pass the wg relay
   ansible.builtin.template:
     src: wg-relay-forward.service.j2
@@ -108,7 +104,7 @@
     owner: root
     group: root
     mode: "0644"
-  when: wireguard_relay_pairs | length > 0 and wireguard_dockerd.stat.exists
+  when: wireguard_relay_pairs | length > 0
   notify: Reapply wg relay forward
 
 - name: Enable the wg relay forward accept
@@ -117,7 +113,7 @@
     enabled: true
     state: started
     daemon_reload: true
-  when: wireguard_relay_pairs | length > 0 and wireguard_dockerd.stat.exists
+  when: wireguard_relay_pairs | length > 0
 
 # Контейнеры публикуют порты на wg-адресе (incident-triage 10.10.0.4:8092,
 # qdrant 10.10.0.3:6333): если docker стартует при загрузке раньше wg0, bind
