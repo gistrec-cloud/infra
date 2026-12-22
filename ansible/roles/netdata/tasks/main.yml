@@ -209,6 +209,14 @@
   notify: Restart netdata
   when: netdata_stream_destination | length == 0
 
+- name: Keep the stock portcheck alarms off the link probes
+  ansible.builtin.copy:
+    src: portcheck-stock.conf
+    dest: /etc/netdata/health.d/portcheck.conf
+    mode: "0644"
+  notify: Restart netdata
+  when: netdata_stream_destination | length == 0
+
 # Link-quality probes (RTT / jitter / packet loss per pinged host). ICMP needs
 # no setup: the deb grants go.d.plugin cap_net_raw, and the firewall role
 # accepts icmp fleet-wide. go.d re-reads job configs only at startup.

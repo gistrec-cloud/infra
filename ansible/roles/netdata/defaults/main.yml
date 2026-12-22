@@ -80,7 +80,8 @@ netdata_weblog_jobs: []
 # go.d portcheck jobs — живость TCP-порта без разбора протокола. Нужен там, где
 # httpcheck не годится: за портом не HTTP, или доведённое рукопожатие ушло бы к
 # чужому хосту. Entries: { name, host, ports (список), timeout, update_every }.
-# Падение любого из них = crit (files/portcheck_down.conf).
+# Падение любого из них = crit (files/portcheck_down.conf). Джобы link_* — пробы
+# канала: частичные потери warn, crit только при закрытом пути (fleet-link.conf).
 netdata_portcheck_jobs: []
 
 # go.d filecheck jobs — file freshness; backs the backup-staleness alert (the

@@ -38,7 +38,7 @@ INFRA_FILES = [
     (r'^mysql$', 'MySQL'), (r'^clickhouse-down$', 'ClickHouse'),
     (r'^(backup-staleness|s3-mirror)$', 'S3 Backups'),
     (r'^tg-bot-api$', 'Telegram Bot API'), (r'^lambda-relay$', 'AWS Relays'), (r'^rag$', 'RAG'),
-    (r'^(ping|portcheck-down)$', 'Network'), (r'^(fleet-|disk-space-early|oom-notify|swap$)', 'VPS'),
+    (r'^(ping|portcheck|portcheck-down)$', 'Network'), (r'^(fleet-|disk-space-early|oom-notify|swap$)', 'VPS'),
 ]
 INFRA_CHARTS = [(r'^mysql_', 'MySQL'), (r'^clickhouse_', 'ClickHouse'),
                 (r'^x509check_', 'TLS'), (r'^portcheck_k3s_', 'k3s')]
@@ -133,6 +133,11 @@ def fresh_ok(warn_h, crit_h):
     return lambda v: 1 if v < warn_h * 3600 else 0.96 if v < crit_h * 3600 else 0
 
 
+def link_tcp_ok(v):
+    """Пороги как у link_tcp_loss: частичные потери канала — деградация, не простой."""
+    return 1 if v >= 0.9 else 0.96 if v >= 0.1 else 0
+
+
 def answered_success(d):
     """Доля успехов среди проб, на которые askads ответил; askads не ответил вовсе — нет данных."""
     answered = 1 - (d.get('no_connection') or 0)
@@ -157,6 +162,8 @@ def probes(alarms):
             # проба чужого API идёт через askads: не ответил сам askads (no_connection) —
             # это не сбой API, а «нет данных»; рестарт askads виден в строке askads
             add(a, c, 'success,no_connection', 'average', answered_success)
+        elif re.match(r'^portcheck_link_.+_status$', c):
+            add(a, c, 'success', 'average', link_tcp_ok)
         elif re.match(r'^httpcheck_.+\.request_status$', c) or re.match(r'^portcheck_.+_status$', c):
             add(a, c, 'success', 'average')
         elif re.match(r'^ping_.+\.host_packet_loss_', c):
