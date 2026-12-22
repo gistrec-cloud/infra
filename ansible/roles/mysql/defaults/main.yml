@@ -36,7 +36,8 @@ mysql_root_password: "{{ vault_mysql_root_password | mandatory }}"
 # InnoDB buffer pool. Default is small; the fleet's whole dataset is <1 GB, so
 # host_vars sets 1G on the primary/replica to cache everything in RAM.
 mysql_innodb_buffer_pool_size: "256M"
-mysql_max_connections: 100
+# 65-79 connections in normal use, 85 at peak (2026-12, 18 apps).
+mysql_max_connections: 150
 
 # Через сколько секунд простоя сервер закрывает соединение. Дефолт MySQL — 8
 # часов, то есть брошенное соединение живёт до перезапуска приложения.
