@@ -84,6 +84,10 @@ netdata_weblog_jobs: []
 # канала: частичные потери warn, crit только при закрытом пути (fleet-link.conf).
 netdata_portcheck_jobs: []
 
+# Hosts running bug-hunt containers: OOM kills inside bughunt.slice raise no
+# alert there (host_oom.py, oom_notify.conf.j2).
+netdata_hunt_hosts: []
+
 # go.d filecheck jobs — file freshness; backs the backup-staleness alert (the
 # backup scripts touch a `.last-success` marker). Entries: { name, path }.
 netdata_filecheck_files: []

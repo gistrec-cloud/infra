@@ -49,6 +49,8 @@ netdata_hostname: "{{ inventory_hostname }}"
 # dashboard vhost) instead of the public registry.my-netdata.io, which cannot
 # resolve private agents. The parent opts in via netdata_registry_enable.
 netdata_registry_announce: "https://stats.gistrec.cloud"
+# VMs with the bug-hunt dispatcher (it runs PoCs in bughunt.slice).
+netdata_hunt_hosts: [germany-02, russia-03, finland-01]
 
 # --- Cloudflare edge ranges (www.cloudflare.com/ips, synced 2026-07-19) ---
 # Two consumers: the nginx realip snippet and the fail2ban ignoreip safety net.

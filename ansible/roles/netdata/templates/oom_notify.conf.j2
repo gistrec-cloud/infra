@@ -1,0 +1,31 @@
+# {{ ansible_managed }}
+# Un-silences the fleet's OOM visibility: the stock `oom_kill` alarm ships with
+# `to: silent`. A separate name, so a netdata update can't silently revert it.
+# Parent-only: it also evaluates streamed children's charts.
+# crit, not warn: Telegram filters WARNING out (health_alarm_notify.conf.j2).
+    alarm: oom_kill_notify
+       on: mem.oom_kill
+host labels: _hostname={% for h in netdata_hunt_hosts %}!{{ h }} {% endfor %}*
+   lookup: sum -10m unaligned
+    units: kills
+    every: 1m
+     crit: $this > 0
+    delay: up 0 down 10m
+  summary: OOM kill detected
+     info: the kernel OOM-killed one or more processes in the last 10 minutes
+       to: sysadmin
+{% if netdata_hunt_hosts %}
+
+# Bug-hunt VMs: a PoC hitting its own memory limit is expected, so kills are
+# counted outside bughunt.slice (host_oom.plugin).
+ template: oom_kill_notify
+       on: host_oom.kills
+   lookup: sum -10m unaligned
+    units: kills
+    every: 1m
+     crit: $this > 0
+    delay: up 0 down 10m
+  summary: OOM kill detected
+     info: the kernel OOM-killed one or more processes outside bug-hunt containers in the last 10 minutes
+       to: sysadmin
+{% endif %}
