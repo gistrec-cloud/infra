@@ -55,6 +55,8 @@ EXTERNAL_ROWS = {row for _, row in EXTERNAL_CHARTS}
 # живом боте. В алертах проекта они видны, в историю доступности не идут
 QUIET_CHARTS = r'^httpcheck_clear_transcript_bot_'
 STOCK_ROW = 'VPS'  # горящие стоковые алерты netdata
+# Стоковый oom_kill считает и PoC bug-hunt; настоящие OOM показывает oom_kill_notify
+STOCK_SKIP = {'oom_kill'}
 # embedder (pm2) — половина общего RAG-сервиса: в одну строку с пробами rag.conf
 ALIASES = {'vkadstool': 'vk-ads-tool', 'dnd-crime-api': 'dnd-crime', 'embedder': 'RAG'}
 # Обязательные алерты: любой из них в CRITICAL — проект лежит целиком (outage),
@@ -280,7 +282,7 @@ def build(cfg):
             a = dict(a, host=h, status=known_status(a['status']), data=bool(re.search(DATA_ALARMS, a['name'])))
             p = project_of(a)
             # стоковые алерты netdata показываются, только когда горят, — в строке VPS
-            if not p and RANK[a['status']] >= 2:
+            if not p and RANK[a['status']] >= 2 and a['name'] not in STOCK_SKIP:
                 p, a['stock'] = STOCK_ROW, True
             if p:
                 groups.setdefault(p, []).append(a)

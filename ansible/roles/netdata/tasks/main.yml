@@ -152,12 +152,20 @@
 
 # Re-arm the stock oom_kill alarm (ships `to: silent`). Parent/standalone only.
 - name: Notify on OOM kills (re-arm the silenced stock alarm)
-  ansible.builtin.copy:
-    src: oom_notify.conf
+  ansible.builtin.template:
+    src: oom_notify.conf.j2
     dest: /etc/netdata/health.d/oom_notify.conf
     mode: "0644"
   notify: Restart netdata
   when: netdata_stream_destination | length == 0
+
+- name: Count OOM kills outside bug-hunt containers
+  ansible.builtin.copy:
+    src: host_oom.py
+    dest: /etc/netdata/custom-plugins.d/host_oom.plugin
+    mode: "0755"
+  notify: Restart netdata
+  when: inventory_hostname in netdata_hunt_hosts
 
 # Replaces the stock swap.conf: page on swap-in rate, not swap occupancy.
 # Fleet-wide: the parent doesn't evaluate swap alarms for children, each host does.
