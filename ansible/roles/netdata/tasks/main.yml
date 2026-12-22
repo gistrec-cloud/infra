@@ -209,9 +209,9 @@
   notify: Restart netdata
   when: netdata_stream_destination | length == 0
 
-- name: Silence the stock portcheck alarms
+- name: Keep the stock portcheck alarms off the link probes
   ansible.builtin.copy:
-    src: portcheck-stock-off.conf
+    src: portcheck-stock.conf
     dest: /etc/netdata/health.d/portcheck.conf
     mode: "0644"
   notify: Restart netdata

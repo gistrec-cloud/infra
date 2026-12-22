@@ -62,6 +62,14 @@ class Probes(unittest.TestCase):
         self.assertEqual([level(link, v) for v in (1, 0.65, 0.05)], [1, 0.96, 0])
         self.assertEqual(level("portcheck_k3s_germany_02.port_6443_status", 0.65), 0.65)
 
+    def test_scoped_stock_portcheck_alarm_lands_in_infra_rows(self):
+        def row(chart):
+            return ss.project_of(dict(name="portcheck_connection_timeouts", chart=chart,
+                                      source="line=4,file=/etc/netdata/health.d/portcheck.conf"))
+
+        self.assertEqual(row("portcheck_watch_xray_finland_01.port_2053_status"), "Network")
+        self.assertEqual(row("portcheck_k3s_germany_02.port_6443_status"), "k3s")
+
     def test_stale_glucose_is_no_data_and_pm2_decides_uptime(self):
         alarms = [alarm("glucose_data_stale", "CRITICAL", "filecheck_glucose.file_modification_time_ago"),
                   alarm("pm2_app_down", "CLEAR", "app.pm2_glucose-libre_processes")]
