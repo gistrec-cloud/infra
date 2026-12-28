@@ -111,6 +111,7 @@
     group: "{{ xray_user }}"
     mode: "0750"
 
+# diff: false — в конфиге приватный ключ Reality и UUID клиентов.
 - name: Render the configuration
   ansible.builtin.template:
     src: config.json.j2
@@ -120,6 +121,7 @@
     mode: "0640"
     # omit в --check: на новом хосте бинаря, который проверяет, ещё нет.
     validate: "{{ omit if ansible_check_mode else xray_bin ~ ' run -test -config %s' }}"
+  diff: false
   notify: Restart xray
 
 - name: Install the unit
