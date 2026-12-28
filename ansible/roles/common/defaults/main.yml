@@ -18,3 +18,14 @@ common_root_provider_keys:
 
 # FQDN for the host itself. Empty = leave whatever the provider image set.
 common_hostname: ""
+
+# Swap file as an OOM cushion, not as routine paging. 0 = off, which is where
+# the whole fleet sat until 2026-09-20: germany-01 carried 2 GiB, and when
+# askads-cloud moved to finland-01 in July the swap did not move with it.
+# Size in MiB. Changing it does NOT resize an existing file — the create task
+# is guarded by `creates:`. To resize: swapoff, rm the file, rerun.
+common_swap_size_mb: 0
+common_swap_file: /swapfile
+# Below the kernel default of 60 on purpose: this file is emergency headroom,
+# and 60 pages out idle apps on a host that still has RAM to spare.
+common_swap_swappiness: 10
