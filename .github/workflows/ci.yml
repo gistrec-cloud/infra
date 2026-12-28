@@ -18,9 +18,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install Ansible + ansible-lint
-        run: pip install "ansible-core==2.21.1" "ansible-lint==26.6.0"
-      - name: Install Galaxy collections
-        run: ansible-galaxy collection install -r ansible/requirements.yml
+        # The `ansible` package bundles every collection from requirements.yml,
+        # so a Galaxy outage (503 on 2026-12-28) cannot fail the job.
+        run: pip install "ansible==14.1.0" "ansible-core==2.21.1" "ansible-lint==26.6.0"
       - name: Stub vault password file
         # ansible.cfg points vault_password_file at the gitignored .vault_pass;
         # without it every syntax-check ansible-lint runs errors out. Nothing
@@ -33,7 +33,8 @@ jobs:
 
       - name: Run ansible-lint
         working-directory: ansible
-        run: ansible-lint
+        # --offline: otherwise ansible-lint installs requirements.yml from Galaxy itself.
+        run: ansible-lint --offline
 
   python-tests:
     name: python tests
