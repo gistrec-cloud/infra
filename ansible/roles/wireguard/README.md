@@ -56,6 +56,7 @@ host_vars.
 | russia-03  | 10.10.0.3    | `wg0`      |
 | finland-01 | 10.10.0.4    | `wg0`      |
 | russia-05  | 10.10.0.5    | `wg0`      |
+| germany-03 | 10.10.0.6    | `wg0`      |
 
 (10.10.0.1 was russia-01's until it was destroyed 2026-08-19; russia-04
 (edalle-foodops, Timeweb) took it 2026-10-22 and gave it up on moving to

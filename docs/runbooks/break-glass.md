@@ -31,8 +31,9 @@ sudo -i                              # no password
 ```
 
 Last resort if sshd itself is dead: the provider console (Hetzner
-for finland-01, Timeweb Cloud for russia-03; germany-02 is not ours,
-so its console is the owner's) — independent of everything above.
+for finland-01, Timeweb Cloud for russia-03, WAIcore for germany-03;
+germany-02 is not ours, so its console is the owner's) — independent of
+everything above.
 
 ## Provisioning
 
