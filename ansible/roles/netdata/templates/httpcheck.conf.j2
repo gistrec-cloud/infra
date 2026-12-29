@@ -10,6 +10,9 @@ jobs:
     update_every: {{ job.update_every }}
 {% endif %}
     status_accepted: [{{ (job.status_accepted | default([200])) | join(', ') }}]
+{% if job.not_follow_redirects | default(false) %}
+    not_follow_redirects: true
+{% endif %}
 {% if job.response_match is defined %}
     response_match: '{{ job.response_match }}'
 {% endif %}
