@@ -93,14 +93,28 @@ needed GTIDs — seed it from a primary dump first:
 ```bash
 # On the primary — dump WITH gtid state:
 docker exec mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" \
-  mysqldump --all-databases --single-transaction --routines --triggers \
+  mysqldump --all-databases --single-transaction --routines --triggers --events \
   --set-gtid-purged=ON -uroot' | gzip > /tmp/seed.sql.gz
+# On the replica: stop the event scheduler BEFORE the load. The dump restores
+# events as ENABLED, and until replica.yml sets super_read_only they run locally
+# and delete rows the primary still has (germany-03, 2026-12-29: error 1032).
+docker exec mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "SET GLOBAL event_scheduler=OFF"'
 # Copy /tmp/seed.sql.gz to the replica, then load it:
 gunzip -c seed.sql.gz | docker exec -i mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot'
 # FLUSH PRIVILEGES after the load: the dump writes mysql.user as table rows,
 # invisible to the in-memory account cache until flushed — replicated
 # ALTER USER / GRANT statements fail with 1396 otherwise (russia-03, 2026-08-19).
-docker exec mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "FLUSH PRIVILEGES"'
+# sql_log_bin=0 keeps this server's own GTIDs out of gtid_executed: after a
+# promotion they would have to be replicated to every other host.
+docker exec mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "SET sql_log_bin=0; FLUSH PRIVILEGES"'
+# Disable every event the dump brought (information_schema.events lists them),
+# then turn the scheduler back on:
+docker exec -i mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot' <<'SQL'
+SET sql_log_bin=0;
+ALTER EVENT `usage-beacon`.purge_old_events DISABLE ON SLAVE;
+ALTER EVENT `usage-beacon`.purge_old_rollup_hours DISABLE ON SLAVE;
+SET GLOBAL event_scheduler=ON;
+SQL
 # Now `make deploy` to db-02 (or just re-run) — tasks/replica.yml runs
 # CHANGE REPLICATION SOURCE + START REPLICA. Verify:
 docker exec mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -uroot -e "SHOW REPLICA STATUS\G"' \
@@ -119,8 +133,14 @@ STOP REPLICA; RESET REPLICA ALL;
 -- PERSIST, not GLOBAL: replica.yml persisted these ON, so a GLOBAL-only flip
 -- comes back read-only at the next container restart.
 SET PERSIST super_read_only = OFF; SET PERSIST read_only = OFF;
+-- Events are SLAVESIDE_DISABLED on a replica and stay so after a promotion.
+-- Without this the usage-beacon cleanup silently stops.
+ALTER EVENT `usage-beacon`.purge_old_events ENABLE;
+ALTER EVENT `usage-beacon`.purge_old_rollup_hours ENABLE;
 SQL
 ```
+On the demoted host, before it rejoins, set the same events to
+`DISABLE ON SLAVE` with `sql_log_bin=0`.
 Then: set `mysql_role: primary` in its host_vars, publish 3306
 (`mysql_publish_address: 0.0.0.0` + a `firewall_docker_allow_tcp` entry) and turn
 on TLS (`mysql_tls_enabled` + the cert paths — a `tls_managed` standby already
