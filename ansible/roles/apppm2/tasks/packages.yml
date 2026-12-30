@@ -1,0 +1,21 @@
+---
+# Build deps: mysqlclient has no Linux wheels — needs pkg-config + MySQL headers.
+- name: Venv support + build deps for python apps
+  ansible.builtin.apt:
+    name:
+      - python3-venv
+      - python3-dev
+      - build-essential
+      - pkg-config
+      - default-libmysqlclient-dev
+    state: present
+  when: >-
+    apppm2_apps | map(attribute='value.process.runtime', default='')
+    | select('equalto', 'python') | list | length > 0
+
+# Системные пакеты, которые приложение просит в process.apt (jobs: poppler-utils для pdftotext).
+- name: System packages requested by apps
+  ansible.builtin.apt:
+    name: "{{ apppm2_apps | map(attribute='value.process.apt', default=[]) | flatten | unique }}"
+    state: present
+  when: apppm2_apps | map(attribute='value.process.apt', default=[]) | flatten | length > 0

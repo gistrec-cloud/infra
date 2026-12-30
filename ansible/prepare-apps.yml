@@ -1,0 +1,59 @@
+---
+- name: Prepare registry apps before moving their ownership
+  hosts: all
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  vars_files:
+    - [group_vars/all.vault.yml, group_vars/all.vault.yml.example]
+    - [apps.yml, apps.yml.example]
+  pre_tasks:
+    - name: Require one explicit destination and a different inventory source
+      ansible.builtin.assert:
+        that:
+          - ansible_limit | default('') == inventory_hostname
+          - ansible_play_hosts_all == [inventory_hostname]
+          - prepare_source | default('') in groups['all']
+          - prepare_source != inventory_hostname
+          - nodeapp_install | default(false) | bool
+          - apppm2_env_refresh is not defined
+          - prepare_registry is not defined
+          - (playbook_dir ~ '/apps.yml') is file
+          - (playbook_dir ~ '/group_vars/all.vault.yml') is file
+        fail_msg: Use -l DEST -e prepare_source=SOURCE with the real registry and vault. Refresh is not supported.
+
+    - name: Validate the move and select only incoming apps
+      ansible.builtin.set_fact:
+        prepare_registry: "{{ apps | prepare_apps(prepare_source, inventory_hostname) }}"
+      no_log: true
+
+  tasks:
+    - name: Stage files and images without activating services
+      vars:
+        apps: "{{ prepare_registry }}"
+      block:
+        - name: Refuse inventory overrides that bypass app selection
+          ansible.builtin.assert:
+            that: apps == prepare_registry
+          no_log: true
+
+        - name: Build local images
+          ansible.builtin.import_role:
+            name: appdocker
+            tasks_from: prepare
+
+        - name: Fetch missing registry images without creating containers
+          community.docker.docker_image:
+            name: "{{ item }}"
+            source: pull
+            state: present
+          loop: "{{ appdocker_containers | rejectattr('build', 'defined') | map(attribute='image') | unique | list }}"
+
+        - name: Prepare application directories, dependencies and configuration
+          ansible.builtin.import_role:
+            name: apppm2
+            tasks_from: prepare
+
+        - name: Build missing static sites
+          ansible.builtin.import_role:
+            name: appstatic

@@ -1,0 +1,16 @@
+---
+- name: Select registry processes
+  ansible.builtin.import_tasks: processes.yml
+
+- name: Restore configuration for apps without processes
+  ansible.builtin.import_tasks: select.yml
+
+- name: Install system dependencies
+  ansible.builtin.import_tasks: packages.yml
+
+- name: Prepare files without bootstrap or PM2
+  ansible.builtin.include_tasks: stage.yml
+  loop: "{{ apppm2_apps }}"
+  loop_control:
+    loop_var: apppm2_app
+    label: "{{ apppm2_app.key }}"

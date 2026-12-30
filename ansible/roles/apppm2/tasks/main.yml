@@ -4,12 +4,8 @@
 # and the pm2 processes themselves. It does not redeploy running apps — CI and
 # manual flows own updates; this role owns existence (fresh host, DR,
 # migration: flip `host:` in apps.yml and re-run).
-- name: Select this host's pm2 apps
-  ansible.builtin.set_fact:
-    apppm2_apps: >-
-      {{ apps | default({}) | dict2items
-         | selectattr('value.host', 'equalto', inventory_hostname)
-         | selectattr('value.process', 'defined') | list }}
+- name: Select registry processes
+  ansible.builtin.import_tasks: processes.yml
 
 - name: Derive desired pm2 process names
   ansible.builtin.set_fact:
@@ -26,32 +22,8 @@
     registry_manifest_name: apppm2
     registry_manifest_desired: "{{ apppm2_desired_processes }}"
 
-# ── env-only apps ──
-# The pm2 filter above must keep dropping process-less entries (app.yml
-# reads process.type unconditionally), so registry entries that carry only
-# env files (recovery: prod.env/staging.env) get their own pass — otherwise
-# DR never restores them. No pm2 involved, hence no jlist gate. Registry
-# contract (same as backup-envs.sh): a missing env key defaults to [.env],
-# an EXPLICIT env: [] opts out — only the latter is skipped here.
-# Missing env is split off first: comparing an undefined key fails the task.
-- name: Select this host's env-only apps
-  ansible.builtin.set_fact:
-    apppm2_env_apps: >-
-      {{ (apppm2_env_candidates | selectattr('value.env', 'undefined') | list)
-         + (apppm2_env_candidates | selectattr('value.env', 'defined')
-            | rejectattr('value.env', 'equalto', []) | list) }}
-  vars:
-    apppm2_env_candidates: >-
-      {{ apps | default({}) | dict2items
-         | selectattr('value.host', 'equalto', inventory_hostname)
-         | rejectattr('value.process', 'defined') | list }}
-
-- name: Restore env-only apps
-  ansible.builtin.include_tasks: envonly.yml
-  loop: "{{ apppm2_env_apps }}"
-  loop_control:
-    loop_var: apppm2_app
-    label: "{{ apppm2_app.key }}"
+- name: Restore configuration for apps without processes
+  ansible.builtin.import_tasks: select.yml
 
 # ── CI deploy keys (rrsync jails and forced commands) ──
 # authorized_key is additive — a key rotated or dropped in the registry
@@ -148,26 +120,8 @@
       apppm2_deploy_keys | length == 0
       or '/etc/ssh/deploy_keys' in apppm2_sshd_effective.stdout | default('')
 
-# Build deps: mysqlclient has no Linux wheels — needs pkg-config + MySQL headers.
-- name: Venv support + build deps for python apps
-  ansible.builtin.apt:
-    name:
-      - python3-venv
-      - python3-dev
-      - build-essential
-      - pkg-config
-      - default-libmysqlclient-dev
-    state: present
-  when: >-
-    apppm2_apps | map(attribute='value.process.runtime', default='')
-    | select('equalto', 'python') | list | length > 0
-
-# Системные пакеты, которые приложение просит в process.apt (jobs: poppler-utils для pdftotext).
-- name: System packages requested by apps
-  ansible.builtin.apt:
-    name: "{{ apppm2_apps | map(attribute='value.process.apt', default=[]) | flatten | unique }}"
-    state: present
-  when: apppm2_apps | map(attribute='value.process.apt', default=[]) | flatten | length > 0
+- name: Install system dependencies
+  ansible.builtin.import_tasks: packages.yml
 
 - name: Snapshot current pm2 process names
   ansible.builtin.command: pm2 jlist

@@ -1,0 +1,7 @@
+---
+- name: Select this host's pm2 apps
+  ansible.builtin.set_fact:
+    apppm2_apps: >-
+      {{ apps | default({}) | dict2items
+         | selectattr('value.host', 'equalto', inventory_hostname)
+         | selectattr('value.process', 'defined') | list }}
