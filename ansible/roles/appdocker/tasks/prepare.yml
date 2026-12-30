@@ -60,6 +60,7 @@
 - name: Clone the source of locally built images
   ansible.builtin.git:
     repo: "git@github.com:{{ item.1.build.repo }}.git"
+    key_file: "{{ (appdocker_git_keys | default({})).get(item.1.build.repo, omit) }}"
     dest: "/home/{{ admin_user }}/appdocker-src/{{ item.1.name }}"
     version: "{{ item.1.build.version | default('main') }}"
     update: true
