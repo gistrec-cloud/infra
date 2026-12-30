@@ -1,0 +1,90 @@
+---
+- name: Locate the private Telegram Bot API bind mount
+  ansible.builtin.set_fact:
+    appdocker_local_telegram: >-
+      {{ '/var/lib/telegram-bot-api:/var/lib/telegram-bot-api' in
+         (apps | default({}) | dict2items
+          | selectattr('value.host', 'equalto', inventory_hostname)
+          | map(attribute='value.docker.containers', default=[]) | flatten
+          | selectattr('name', 'equalto', 'tg-bot-api')
+          | map(attribute='volumes', default=[]) | flatten) }}
+
+- name: Check for a previously managed Telegram ACL service
+  ansible.builtin.stat:
+    path: /etc/systemd/system/telegram-media-acl.service
+  register: appdocker_telegram_unit
+
+- name: Disable the watcher when the private container moves away
+  ansible.builtin.systemd_service:
+    name: telegram-media-acl.service
+    enabled: false
+    state: stopped
+  when: appdocker_telegram_unit.stat.exists and not appdocker_local_telegram
+
+- name: Allow the host bot to read and clean up Telegram media
+  when: appdocker_local_telegram
+  block:
+    - name: Install ACL and directory watch support
+      ansible.builtin.apt:
+        name: [acl, python3-pyinotify]
+        state: present
+
+    - name: Check for an existing bind mount with its own ACL mask
+      ansible.builtin.stat:
+        path: /var/lib/telegram-bot-api
+      register: appdocker_telegram_root
+
+    - name: Create the bind mount before Docker starts
+      ansible.builtin.file:
+        path: /var/lib/telegram-bot-api
+        state: directory
+        mode: '0750'
+      when: not appdocker_telegram_root.stat.exists
+
+    - name: Install the Telegram media ACL watcher
+      ansible.builtin.copy:
+        src: telegram-media-acl.py
+        dest: /usr/local/sbin/telegram-media-acl
+        mode: '0755'
+      register: appdocker_telegram_script
+
+    - name: Install the Telegram media ACL service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/telegram-media-acl.service
+        mode: '0644'
+        content: |
+          [Unit]
+          Description=Maintain local Telegram media access
+          Before=docker.service
+          RequiresMountsFor=/var/lib/telegram-bot-api
+
+          [Service]
+          Type=notify
+          ExecStart=/usr/local/sbin/telegram-media-acl {{ admin_user }}
+          Restart=on-failure
+          RestartSec=3
+          ProtectSystem=strict
+          ReadWritePaths=/var/lib/telegram-bot-api
+          ProtectHome=yes
+          PrivateTmp=yes
+          NoNewPrivileges=yes
+          CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_FOWNER
+          RestrictAddressFamilies=AF_UNIX
+
+          [Install]
+          WantedBy=multi-user.target
+      register: appdocker_telegram_service
+
+    - name: Start the watcher and wait for initial ACL reconciliation
+      ansible.builtin.systemd_service:
+        name: telegram-media-acl.service
+        daemon_reload: "{{ appdocker_telegram_service.changed }}"
+        enabled: true
+        state: "{{ 'restarted' if appdocker_telegram_service.changed or appdocker_telegram_script.changed else 'started' }}"
+      when: not ansible_check_mode or appdocker_telegram_unit.stat.exists
+
+    - name: Repair restored files even when the watcher is already running
+      ansible.builtin.command:
+        argv: [/usr/local/sbin/telegram-media-acl, "{{ admin_user }}", --once]
+      changed_when: false
+      when: not appdocker_telegram_service.changed and not appdocker_telegram_script.changed
