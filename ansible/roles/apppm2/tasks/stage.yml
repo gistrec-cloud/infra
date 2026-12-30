@@ -1,0 +1,6 @@
+---
+- name: Prepare application files
+  ansible.builtin.import_tasks: prepare_app.yml
+
+- name: Install control scripts
+  ansible.builtin.import_tasks: controls.yml

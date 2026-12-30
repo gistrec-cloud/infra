@@ -38,6 +38,28 @@ deleting anything, so later runs can distinguish stale registry objects from
 hand-managed ones. The move script checks these source manifests before
 changing either config, and prints the converge command when they are missing.
 
+## Prepare a destination before cutover
+
+From `ansible/`, with the source still owning the apps in `apps.yml`:
+
+```sh
+ansible-playbook prepare-apps.yml -l DEST -e prepare_source=SOURCE
+```
+
+Use a single inventory hostname for `DEST`. Provision the admin account, Node,
+Docker and repository access first. Check that the incoming directories are
+not serving traffic and that the registry's build commands are safe to run
+against production settings. This play runs package installers and builds.
+It restores missing dotenv and auth-users files from 1Password, so run it
+only from a controller authorized to retrieve those documents.
+
+The play prepares all source apps, including Docker images and static builds.
+It does not run bootstrap commands, start containers or PM2, install cron jobs,
+change SSH access, publish vhosts, write ownership manifests or move DNS.
+Compose projects require separate preparation. Copy CI artifacts and mutable
+data separately. Refresh the data once writers stop, then use the normal
+move procedure. Preparation alone does not switch traffic.
+
 ## Rollback
 
 Any point before the DNS step: nothing user-visible happened, just

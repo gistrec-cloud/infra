@@ -1,0 +1,224 @@
+---
+- name: Derive paths — {{ apppm2_app.key }}
+  ansible.builtin.set_fact:
+    apppm2_home: "/home/{{ admin_user }}"
+    apppm2_dir: >-
+      {{ '/home/' ~ admin_user ~ ('' if apppm2_app.value.dir | default('.') == '.'
+         else '/' ~ apppm2_app.value.dir) }}
+
+# ── code ──
+# repo_dir: clone destination when the repo root is ABOVE the app cwd
+# (recepter: repo at ~/backend, cwd backend/back).
+- name: Check the code directory — {{ apppm2_app.key }}
+  ansible.builtin.stat:
+    path: "{{ apppm2_home }}/{{ apppm2_app.value.process.repo_dir | default(apppm2_app.value.dir) }}"
+  register: apppm2_code
+  when: apppm2_app.value.process.type == 'clone'
+
+# Clone ONLY into a missing directory: several live deployments are rsync
+# copies without .git (aleksandravoo, budget-explorer) — the git module would
+# fail on them, and they already carry the running code. Adopt, don't touch.
+# No version pin on purpose: we clone the default branch tip once; updates
+# are owned by CI / manual flows.
+- name: Clone the repository, only if absent — {{ apppm2_app.key }} # noqa: latest
+  ansible.builtin.git:
+    repo: "git@github.com:{{ apppm2_app.value.repo }}.git"
+    dest: "{{ apppm2_home }}/{{ apppm2_app.value.process.repo_dir | default(apppm2_app.value.dir) }}"
+    update: false
+    accept_newhostkey: true
+  become: true
+  become_user: "{{ admin_user }}"
+  when:
+    - apppm2_app.value.process.type == 'clone'
+    - apppm2_app.value.repo is defined
+    - not (apppm2_code.stat.exists | default(true))
+
+- name: Application directory for CI artifacts — {{ apppm2_app.key }}
+  ansible.builtin.file:
+    path: "{{ apppm2_dir }}"
+    state: directory
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    mode: "0755"
+  when: apppm2_app.value.process.type == 'artifact'
+
+# Untracked runtime dirs (journals, logs, state): clone/CI never create them,
+# and cron `>> data/logs/...` fails on the missing path (trade-lab, 2026-08-19).
+- name: Runtime directories — {{ apppm2_app.key }}
+  ansible.builtin.file:
+    path: "{{ apppm2_dir }}/{{ item }}"
+    state: directory
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    mode: "0755"
+  loop: "{{ apppm2_app.value.process.dirs | default([]) }}"
+
+# ── runtime ──
+- name: Python venv — {{ apppm2_app.key }}
+  ansible.builtin.command:
+    cmd: "python3 -m venv {{ apppm2_app.value.process.venv | default('.venv') }}"
+    chdir: "{{ apppm2_dir }}"
+    creates: "{{ apppm2_dir }}/{{ apppm2_app.value.process.venv | default('.venv') }}"
+  become: true
+  become_user: "{{ admin_user }}"
+  register: apppm2_venv
+  when: apppm2_app.value.process.runtime | default('') == 'python'
+
+# Marker, not `venv is changed`: one failed pip otherwise skips the install forever.
+- name: Check the venv install marker — {{ apppm2_app.key }}
+  ansible.builtin.stat:
+    path: "{{ apppm2_dir }}/{{ apppm2_app.value.process.venv | default('.venv') }}/.pip-ok"
+  register: apppm2_pip_ok
+  when: apppm2_app.value.process.runtime | default('') == 'python'
+
+- name: Pip install requirements — {{ apppm2_app.key }}
+  ansible.builtin.command:
+    cmd: "{{ apppm2_app.value.process.venv | default('.venv') }}/bin/pip install {{ apppm2_app.value.process.pip_args | default('-r requirements.txt') }}"
+    chdir: "{{ apppm2_dir }}"
+  become: true
+  become_user: "{{ admin_user }}"
+  changed_when: true
+  register: apppm2_pip
+  when:
+    - apppm2_app.value.process.runtime | default('') == 'python'
+    - apppm2_venv is changed or not apppm2_pip_ok.stat.exists
+
+- name: Mark the venv installed — {{ apppm2_app.key }}
+  ansible.builtin.file:
+    path: "{{ apppm2_dir }}/{{ apppm2_app.value.process.venv | default('.venv') }}/.pip-ok"
+    state: touch
+    mode: "0644"
+  become: true
+  become_user: "{{ admin_user }}"
+  when: apppm2_pip is not skipped
+
+# process.playwright: [chromium-headless-shell] — браузеры Playwright из venv приложения
+# (jobs рендерит PDF резюме). Системные библиотеки ставит root (install-deps), сами браузеры —
+# пользователь приложения в ~/.cache/ms-playwright. Повторный запуск — no-op, если версия та же.
+- name: Playwright system deps — {{ apppm2_app.key }}
+  ansible.builtin.command:
+    cmd: >-
+      {{ apppm2_dir }}/{{ apppm2_app.value.process.venv | default('.venv') }}/bin/playwright
+      install-deps {{ apppm2_app.value.process.playwright | join(' ') }}
+  register: apppm2_pw_deps
+  changed_when: "'Installing dependencies' in apppm2_pw_deps.stdout or 'Setting up' in apppm2_pw_deps.stdout"
+  when: apppm2_app.value.process.playwright | default([]) | length > 0
+
+- name: Playwright browsers — {{ apppm2_app.key }}
+  ansible.builtin.command:
+    cmd: "{{ apppm2_app.value.process.venv | default('.venv') }}/bin/playwright install {{ apppm2_app.value.process.playwright | join(' ') }}"
+    chdir: "{{ apppm2_dir }}"
+  become: true
+  become_user: "{{ admin_user }}"
+  register: apppm2_pw
+  changed_when: "'downloaded to' in apppm2_pw.stdout"
+  when: apppm2_app.value.process.playwright | default([]) | length > 0
+
+# `npm: true` covers non-node runtimes that spawn node helpers from
+# node_modules (askads: python backend spawns MCP servers per request).
+# npm ci needs a lockfile; without one fall back to npm install.
+- name: Check for a package lockfile — {{ apppm2_app.key }}
+  ansible.builtin.stat:
+    path: "{{ apppm2_dir }}/package-lock.json"
+  register: apppm2_npm_lock
+  when: >-
+    apppm2_app.value.process.runtime | default('') == 'node'
+    or apppm2_app.value.process.npm | default(false)
+
+- name: Npm install — {{ apppm2_app.key }}
+  ansible.builtin.command:
+    cmd: "npm {{ 'ci' if apppm2_npm_lock.stat.exists | default(false) else 'install' }} --no-audit --no-fund"
+    chdir: "{{ apppm2_dir }}"
+    creates: "{{ apppm2_dir }}/node_modules"
+  become: true
+  become_user: "{{ admin_user }}"
+  when: >-
+    apppm2_app.value.process.runtime | default('') == 'node'
+    or apppm2_app.value.process.npm | default(false)
+
+# ── env files from the 1Password dotenv backups ──
+# .env -> "dotenv <app>"; .env.en -> "dotenv <app>-en"; prod.env -> "dotenv <app>-prod"
+# env_item borrows another app's items: one service on two hosts is two registry
+# entries but one set of secrets, and a duplicate would need rotating twice.
+# The pipe lookup strips trailing newlines — put exactly one back, or every
+# host file (ending with \n, as text files do) reports a permanent diff.
+# The newline must sit in a double-quoted YAML scalar: inside the folded `>-`
+# block below it would be the two literal characters \ and n, which land in
+# the file and corrupt the last variable's value (gistrec-cloud-bot, 2026-08-26).
+#
+# Restore-only: every op lookup runs in its own forked worker, which 1Password
+# treats as a NEW client — one Touch ID per file, on every converge. Secrets
+# flow host -> 1P (backup-envs.sh), so re-pulling existing files buys nothing;
+# fetch only what is missing. -e apppm2_env_refresh=true forces the pull
+# (deliberate 1P-wins restore). The per-item `when` is evaluated before the
+# content lookup, so skipped files never invoke op.
+- name: Check which env files already exist — {{ apppm2_app.key }}
+  ansible.builtin.stat:
+    path: "{{ apppm2_dir }}/{{ item }}"
+  register: apppm2_env_stat
+  loop: "{{ apppm2_app.value.env if apppm2_app.value.env is defined else ['.env'] }}"
+
+- name: Env files from 1Password — {{ apppm2_app.key }}
+  vars:
+    apppm2_env_doc: >-
+      {{ lookup('ansible.builtin.pipe',
+                'op document get ' ~
+                ('dotenv ' ~ (apppm2_app.value.env_item | default(apppm2_app.key)) ~
+                 ('' if item.item == '.env' else '-' ~
+                  (item.item | regex_replace('^\.env\.', '') | regex_replace('\.env$', ''))))
+                | quote ~ ' --vault "Gistrec Cloud"') }}
+  ansible.builtin.copy:
+    content: "{{ apppm2_env_doc }}\n"
+    dest: "{{ apppm2_dir }}/{{ item.item }}"
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    mode: "0600"
+  loop: "{{ apppm2_env_stat.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: apppm2_env_refresh | default(false) or not item.stat.exists
+  no_log: true
+
+# ── dashboard logins from the 1Password auth-users backups ──
+# `auth_users: true` -> Document "auth-users <app>": hash lines the app reads
+# per login (usage-beacon/fleet-auth/budget-explorer, hashes copy-compatible).
+# Same restore-only contract as the env files above — the r1→r3 move lost
+# them (runtime file outside git). Password change: edit on host + backup-envs.sh.
+- name: Check the auth-users file — {{ apppm2_app.key }}
+  ansible.builtin.stat:
+    path: "{{ apppm2_dir }}/auth-users"
+  register: apppm2_authusers
+  when: apppm2_app.value.auth_users | default(false)
+
+- name: Auth-users from 1Password — {{ apppm2_app.key }}
+  vars:
+    apppm2_authusers_doc: >-
+      {{ lookup('ansible.builtin.pipe',
+                'op document get ' ~ ('auth-users ' ~ apppm2_app.key) | quote
+                ~ ' --vault "Gistrec Cloud"') }}
+  ansible.builtin.copy:
+    content: "{{ apppm2_authusers_doc }}\n"
+    dest: "{{ apppm2_dir }}/auth-users"
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    mode: "0600"
+  when:
+    - apppm2_app.value.auth_users | default(false)
+    - apppm2_env_refresh | default(false) or not apppm2_authusers.stat.exists
+  no_log: true
+
+# After env restore: a Next.js build bakes NEXT_PUBLIC_* and `prisma generate`
+# reads the datasource. shell (not command): build strings chain with && / |.
+# Idempotent via build_creates (e.g. .next) so it fires on a cold host /
+# migration, not every converge — CI owns rebuilds.
+- name: Build after install — {{ apppm2_app.key }} # noqa: command-instead-of-shell
+  ansible.builtin.shell:
+    cmd: "{{ apppm2_app.value.process.build }}"
+    chdir: "{{ apppm2_dir }}"
+    creates: >-
+      {{ (apppm2_dir ~ '/' ~ apppm2_app.value.process.build_creates)
+         if apppm2_app.value.process.build_creates is defined else omit }}
+  become: true
+  become_user: "{{ admin_user }}"
+  changed_when: true
+  when: apppm2_app.value.process.build is defined
