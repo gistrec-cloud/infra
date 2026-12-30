@@ -29,10 +29,17 @@
         name: [acl, python3-pyinotify]
         state: present
 
-    - name: Ensure the bind mount exists before Docker starts
+    - name: Check for an existing bind mount with its own ACL mask
+      ansible.builtin.stat:
+        path: /var/lib/telegram-bot-api
+      register: appdocker_telegram_root
+
+    - name: Create the bind mount before Docker starts
       ansible.builtin.file:
         path: /var/lib/telegram-bot-api
         state: directory
+        mode: '0750'
+      when: not appdocker_telegram_root.stat.exists
 
     - name: Install the Telegram media ACL watcher
       ansible.builtin.copy:
