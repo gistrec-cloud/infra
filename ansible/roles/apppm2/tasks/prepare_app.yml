@@ -220,5 +220,4 @@
          if apppm2_app.value.process.build_creates is defined else omit }}
   become: true
   become_user: "{{ admin_user }}"
-  changed_when: true
   when: apppm2_app.value.process.build is defined

@@ -15,34 +15,16 @@
           - ansible_play_hosts_all == [inventory_hostname]
           - prepare_source | default('') in groups['all']
           - prepare_source != inventory_hostname
-          - not (apppm2_env_refresh | default(false) | bool)
+          - nodeapp_install | default(false) | bool
+          - apppm2_env_refresh is not defined
+          - prepare_registry is not defined
           - (playbook_dir ~ '/apps.yml') is file
           - (playbook_dir ~ '/group_vars/all.vault.yml') is file
         fail_msg: Use -l DEST -e prepare_source=SOURCE with the real registry and vault. Refresh is not supported.
 
-    - name: Select incoming and resident applications
+    - name: Validate the move and select only incoming apps
       ansible.builtin.set_fact:
-        prepare_incoming: "{{ apps | dict2items | selectattr('value.host', 'equalto', prepare_source) | list }}"
-        prepare_resident: "{{ apps | dict2items | selectattr('value.host', 'equalto', inventory_hostname) | list }}"
-      no_log: true
-
-    - name: Refuse empty moves, shared destinations and unsupported Compose projects
-      vars:
-        prepare_dirs: "{{ prepare_incoming | map(attribute='value.dir', default='') | reject('equalto', '') | list }}"
-        prepare_live_dirs: "{{ prepare_resident | map(attribute='value.dir', default='') | reject('equalto', '') | list }}"
-        prepare_containers: "{{ prepare_incoming | map(attribute='value.docker.containers', default=[]) | flatten }}"
-        prepare_live_containers: "{{ prepare_resident | map(attribute='value.docker.containers', default=[]) | flatten }}"
-      ansible.builtin.assert:
-        that:
-          - prepare_incoming | length > 0
-          - prepare_incoming | selectattr('value.docker.compose', 'defined') | list | length == 0
-          - prepare_dirs | intersect(prepare_live_dirs) | length == 0
-          - prepare_containers | map(attribute='name') | intersect(prepare_live_containers | map(attribute='name') | list) | length == 0
-
-    - name: Assign only incoming apps to this host for this play
-      ansible.builtin.set_fact:
-        prepare_registry: "{{ prepare_registry | default({}) | combine({item.key: item.value | combine({'host': inventory_hostname})}) }}"
-      loop: "{{ prepare_incoming }}"
+        prepare_registry: "{{ apps | prepare_apps(prepare_source, inventory_hostname) }}"
       no_log: true
 
   tasks:
@@ -50,6 +32,11 @@
       vars:
         apps: "{{ prepare_registry }}"
       block:
+        - name: Refuse inventory overrides that bypass app selection
+          ansible.builtin.assert:
+            that: apps == prepare_registry
+          no_log: true
+
         - name: Build local images
           ansible.builtin.import_role:
             name: appdocker
