@@ -30,6 +30,10 @@
 - name: Prepare container dependencies
   ansible.builtin.import_tasks: prepare.yml
 
+- name: Maintain local Telegram media permissions
+  ansible.builtin.import_tasks: telegram_media.yml
+  tags: [telegram_media]
+
 - name: App containers
   community.docker.docker_container:
     name: "{{ item.name }}"
