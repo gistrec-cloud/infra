@@ -1,5 +1,10 @@
 # gcore — geo-routed DNS
 
+GeoDNS is paused by default. Each delegated name returns one A record for its
+`origin` in `geo.json`, with a 30-second TTL. Delegation and the proxy vhosts
+stay in place. To restore the routing below for all zones, set
+`geodns_enabled = true` in `terraform.tfvars`, review the plan and apply it.
+
 The names Cloudflare does not answer for. Russian ISPs throttle foreign origins,
 so RF clients must land on an RF address while everyone else stays on the EU one.
 Cloudflare geo-steers only on its paid Load Balancing, so such names are
@@ -15,13 +20,12 @@ zone cannot be delegated one subdomain at a time.
 ```
 gistrec.cloud (Cloudflare)
   └── <name>.gistrec.cloud  NS → ns1.gcorelabs.net, ns2.gcdn.services
-        └── A  94.228.125.88  countries = ["ru"]   → russia-03
-            A  62.238.12.36   default              → finland-01
+        └── A  countries = ["ru"]  → russia-03
+            A  default             → germany-03
 ```
 
-What the RF address serves differs per service, and the routing does not care:
-`glucose` renders its own page there from the local replica, the rest proxy back
-to finland-01 over wg (`ansible/apps.yml`, the `*-rf` entries). The TLS wildcard
+The `front` field in `geo.json` determines whether the other host proxies
+requests to the origin over WireGuard or serves them locally. The TLS wildcard
 `*.gistrec.cloud` still covers every name and its DNS-01 still runs in the parent
 zone, so delegation costs no cert work.
 
@@ -60,14 +64,14 @@ direnv exec terraform/gcore terraform -chdir=terraform/gcore plan
   when *every* healthcheck fails Gcore returns all records anyway, so it filters,
   it does not fail closed.
 
-## Verifying geo rules
+## Verifying geo rules when enabled
 
 Query the Gcore nameservers directly — this works before delegation, so rules can
 be checked without any downtime:
 
 ```bash
-dig +short @ns1.gcorelabs.net glucose.gistrec.cloud A   # from the EU → 62.238.12.36
-ssh russia-03 dig +short @ns1.gcorelabs.net glucose.gistrec.cloud A  # from RF → 94.228.125.88
+dig +short @ns1.gcorelabs.net glucose.gistrec.cloud A   # from the EU → germany-03
+ssh russia-03 dig +short @ns1.gcorelabs.net glucose.gistrec.cloud A  # from RF → russia-03
 ```
 
 ## Object Storage

@@ -14,6 +14,13 @@ variable "host_ips" {
   type        = map(string)
 }
 
+variable "geodns_enabled" {
+  description = "Route by country instead of returning each domain's origin from geo.json."
+  type        = bool
+  default     = false
+  nullable    = false
+}
+
 variable "rf_countries" {
   description = <<-EOT
     Countries routed to the RF origin. Only RU by default: the point is ТСПУ, not

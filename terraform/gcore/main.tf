@@ -65,36 +65,36 @@ resource "gcore_dns_zone_record" "apex" {
   # схему провайдера, либо отдельный скрипт. И тогда же ставить is_healthy
   # ПЕРВЫМ: после geodns РФ-клиенту остаётся одна запись russia-03, и выброс её
   # на последнем шаге дал бы пустой ответ.
-  filter {
-    type = "geodns"
+  dynamic "filter" {
+    for_each = var.geodns_enabled ? ["geodns", "default", "first_n"] : []
+    content {
+      type   = filter.value
+      limit  = filter.value == "first_n" ? 1 : null
+      strict = false
+    }
   }
 
-  filter {
-    type = "default"
-  }
+  dynamic "resource_record" {
+    for_each = var.geodns_enabled ? [local.geo.sides.rf] : []
+    content {
+      content = var.host_ips[resource_record.value]
+      enabled = true
 
-  filter {
-    type   = "first_n"
-    limit  = 1
-    strict = false
-  }
-
-  resource_record {
-    content = var.host_ips[local.geo.sides.rf]
-    enabled = true
-
-    meta {
-      countries = var.rf_countries
+      meta {
+        countries = var.rf_countries
+      }
     }
   }
 
   resource_record {
-    content = var.host_ips[local.geo.sides.world]
+    content = var.host_ips[var.geodns_enabled ? local.geo.sides.world : local.geo.names[each.key].origin]
     enabled = true
 
-    # default = запасной ответ для всех, кого не поймало правило выше.
-    meta {
-      default = true
+    dynamic "meta" {
+      for_each = var.geodns_enabled ? [true] : []
+      content {
+        default = true
+      }
     }
   }
 }
