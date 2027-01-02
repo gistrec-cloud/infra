@@ -1,0 +1,20 @@
+---
+- name: Install Docker image cleanup units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: '0644'
+  loop:
+    - docker-image-gc.service
+    - docker-image-gc.timer
+  register: docker_image_gc_units
+
+- name: Schedule Docker image cleanup
+  ansible.builtin.systemd_service:
+    name: docker-image-gc.timer
+    daemon_reload: "{{ docker_image_gc_units.changed }}"
+    enabled: true
+    state: "{{ 'restarted' if docker_image_gc_units.changed else 'started' }}"
+  when: not ansible_check_mode or not docker_image_gc_units.changed
