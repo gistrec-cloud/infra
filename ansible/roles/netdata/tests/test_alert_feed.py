@@ -180,6 +180,21 @@ class Feed(unittest.TestCase):
         self.assertEqual((out["chats"], out["owner_chats"]), ([], []))
 
 
+class PublicStatus(unittest.TestCase):
+    def test_reboot_is_private_but_other_vps_alerts_still_count(self):
+        reboot = dict(alarm("system_post_update_reboot_status", "WARNING", "system.post_update_reboot_status"),
+                      stock=True)
+        for status, dot in (("CLEAR", "ok"), ("WARNING", "warn"), ("CRITICAL", "crit")):
+            disk = alarm("disk_space_early", status, "disk.space")
+            vps = dict(name="VPS", kind="infra", restart=None, history={}, outage=False,
+                       worst="CRITICAL" if status == "CRITICAL" else "WARNING",
+                       alarms=[disk, reboot] if status == "CRITICAL" else [reboot, disk])
+            pub = ss.public(dict(generated_at=1, projects=[vps], summary=ss.summary([vps])))
+            self.assertEqual(pub["projects"][0]["dot"], dot)
+            self.assertEqual(pub["summary"], ss.summary([dict(vps, alarms=[disk], worst=status)]))
+            self.assertIn(reboot, vps["alarms"])
+
+
 class Verdict(unittest.TestCase):
     """Заголовок: warning канала красит строку Network, но в verdict_warn не идёт."""
 
