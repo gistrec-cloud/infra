@@ -1,0 +1,10 @@
+[Unit]
+Description=Prune unused Docker images older than seven days when root usage reaches 80%%
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/bin/test -S /var/run/docker.sock
+# Match df and Netdata: exclude reserved blocks from usable capacity.
+ExecCondition=/usr/bin/python3 -I -c "import os, sys; s = os.statvfs('/'); used = s.f_blocks - s.f_bfree; sys.exit(0 if used > 0 and used >= 4 * s.f_bavail else 1)"
+ExecStart=/usr/bin/docker --host unix:///var/run/docker.sock image prune --all --force --filter until=168h
