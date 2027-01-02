@@ -416,11 +416,22 @@ def public(snap):
         dot = 'outage' if p['outage'] else CLS[p['worst']] if hot else 'nodata' if all(RANK[a['status']] == 1 for a in service) else 'ok'
         return dict(name=p['name'], kind=p['kind'], dot=dot, restart=p['restart'],
                     history={rng: hist(h, p['name']) for rng, h in p['history'].items()})
+    # Ожидание перезагрузки после обновлений видно только в приватном снимке и боте.
+    projects = []
+    for p in snap['projects']:
+        if p['name'] == STOCK_ROW:
+            alarms = [a for a in p['alarms'] if a['name'] != 'system_post_update_reboot_status']
+            if not alarms:
+                continue
+            worst = next((a['status'] for a in alarms if not a.get('data')), 'UNDEFINED')
+            p = dict(p, alarms=alarms, worst=worst)
+        projects.append(p)
+    projects.sort(key=lambda p: (-RANK[p['worst']], p['name']))
     # причина наружу не идёт: в ней бывают имена нод
     m = snap.get('maintenance')
-    return dict(generated_at=snap['generated_at'], public=True, summary=snap['summary'],
+    return dict(generated_at=snap['generated_at'], public=True, summary=summary(projects),
                 maintenance=m and dict(until=m['until']),
-                projects=[strip(p) for p in snap['projects']])
+                projects=[strip(p) for p in projects])
 
 
 def feed(snap, routes_path):
